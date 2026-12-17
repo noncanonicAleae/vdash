@@ -118,9 +118,7 @@ pub fn parse(stdout: &str) -> AgentResult {
     r.session = v.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     r.structured = v.get("structured_output").filter(|s| s.is_object()).cloned();
     r.cost_usd = v.get("total_cost_usd").and_then(Value::as_f64);
-    r.tokens = v
-        .get("usage")
-        .map(|u| ["input_tokens", "output_tokens"].iter().filter_map(|k| u.get(k)?.as_u64()).sum());
+    r.set_usage(super::TokenUsage::claude(&v["usage"]));
     if let Some(d) = v.get("permission_denials").and_then(Value::as_array) {
         for x in d {
             let tool = x.get("tool_name").and_then(Value::as_str).unwrap_or("?");
