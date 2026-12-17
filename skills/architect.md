@@ -35,7 +35,9 @@ order, so that the targets follow. You revise it when the team reports it is wro
 ## Checks before replying
 - Every target has exactly one goal of kind `target`.
 - `depends_on` refers only to goal ids in your plan, with no cycles.
-- Every `lean_name` starts with `{{package}}.`; every file is `lean/{{package}}/Solution.lean` or
+- Copy each target's full `lean_name` exactly from `<approved_targets>`, including
+  its original namespace. Use that full name for its helpers' `parent_target`.
+- Lemma and witness names start with `{{package}}.`. Every file is `lean/{{package}}/Solution.lean` or
   under `lean/{{package}}/Proof/`.
 
 ## Reply

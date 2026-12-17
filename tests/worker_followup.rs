@@ -98,12 +98,16 @@ fn witness_claims_are_checked_in_one_closure_run_and_bad_ones_still_fail() {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(
         &p,
-        "namespace Apc\ndef five : Nat := 5\ntheorem five_pos : 0 < five := by decide\ntheorem unrelated : 1 = 1 := rfl\ndef notThm : Nat := 1\nend Apc\n",
+        "namespace Apc\ndef five : Nat := 5\ntheorem five_pos : 0 < five := by decide\ntheorem unrelated : 1 = 1 := rfl\ndef notThm : Nat := 1\nprivate def Hidden : Prop := True\nprivate theorem hidden_ok : Hidden := True.intro\nend Apc\n",
     )
     .unwrap();
     let names = vec!["Apc.five_pos".to_string()];
     let def = |w: &str| vec![("Apc.five".to_string(), w.to_string())];
     use vdash::engine::team::verify_claim;
+    let hidden = [("Apc.Hidden".to_string(), "Apc.hidden_ok".to_string())];
+    assert_eq!(verify_claim(&ctx, file, &names, &hidden), Ok(()));
+    assert!(verify_claim(&ctx, file, &["Apc.hidden_ok".into()], &hidden).is_err());
+    assert!(verify_claim(&ctx, file, &names, &def("Apc.hidden_ok")).is_err());
     assert_eq!(verify_claim(&ctx, file, &names, &def("Apc.five_pos")), Ok(()));
     let e = verify_claim(&ctx, file, &names, &def("Apc.unrelated")).unwrap_err();
     assert!(e.contains("does not mention"), "{e}");

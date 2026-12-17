@@ -50,7 +50,11 @@ pub fn validate(pkg: &str, goals: &[Goal], state: &State) -> Vec<String> {
         if !matches!(g.kind.as_str(), "target" | "lemma" | "witness") {
             errs.push(format!("{}: kind must be target, lemma or witness", g.id));
         }
-        if !g.lean_name.starts_with(&pkg_prefix) {
+        if g.kind == "target" {
+            if !state.targets.contains_key(&g.lean_name) {
+                errs.push(format!("{}: {} is not an approved target name", g.id, g.lean_name));
+            }
+        } else if !g.lean_name.starts_with(&pkg_prefix) {
             errs.push(format!("{}: lean_name must start with {pkg_prefix}", g.id));
         }
         if !valid_file(pkg, &g.file) {
@@ -181,6 +185,31 @@ mod tests {
         let e = validate("Apc", &[g("g1", "target", "Apc.t", &[]), g("g1", "lemma", "Mathlib.x", &[])], &s);
         assert!(e.iter().any(|x| x.contains("duplicate")));
         assert!(e.iter().any(|x| x.contains("Apc.")));
+    }
+
+    #[test]
+    fn targets_use_approved_names_and_helpers_use_the_package() {
+        let mut state = st();
+        let name = "Proven.RefinementPreservation.comp_refinement_preservation_cli";
+        state.targets.insert(name.into(), state.targets["Apc.t"].clone());
+        let mut goals = vec![
+            g("t", "target", "Apc.t", &[]),
+            g("signal", "target", name, &["helper"]),
+            g("helper", "lemma", "Apc.transfer", &[]),
+        ];
+        assert!(validate("Apc", &goals, &state).is_empty());
+        for extra in [
+            g("extra", "target", name, &[]),
+            g("extra", "target", "Apc.invented", &[]),
+            g("extra", "lemma", "Proven.helper", &[]),
+            g("extra", "witness", "Proven.witness", &[]),
+        ] {
+            goals.push(extra);
+            assert!(!validate("Apc", &goals, &state).is_empty());
+            goals.pop();
+        }
+        goals[1].lean_name = format!("Apc.{name}");
+        assert!(!validate("Apc", &goals, &state).is_empty());
     }
 
     #[test]

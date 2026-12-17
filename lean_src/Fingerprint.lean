@@ -260,6 +260,29 @@ def main (pkg : String) (mode : String) (names : List String) : MetaM Unit := do
       pairs := pairs.push p
     let j := Json.mkObj pairs.toList
     IO.println s!"APCFP {j.compress}"
+  else if mode == "witness" then
+    -- Only this worker module can supply private names. Keep the actual
+    -- kernel names in fingerprints and closure entries, including private ones.
+    let root := (names.headD "").toName
+    let mut aliases : Std.HashMap Name Name := {}
+    for i in [:env.header.moduleNames.size] do
+      if env.header.moduleNames[i]! == root then
+        for ci in env.header.moduleData[i]!.constants do
+          if let some user := privateToUserName? ci.name then
+            if aliases.contains user then
+              throwError s!"ambiguous private name {user}"
+            aliases := aliases.insert user ci.name
+    let mut pairs : Array (String × Json) := #[]
+    let mut memo : ConstMemo := {}
+    for s in names.drop 1 do
+      let n := aliases.getD s.toName s.toName
+      if (env.find? n).isSome then
+        let (p, memo') ← fingerprintOneMemo env pkgPrefix n memo
+        memo := memo'
+        pairs := pairs.push p
+    let keys := aliases.toList.map fun (u, n) => (u.toString, Json.str n.toString)
+    let j := Json.arr #[Json.mkObj pairs.toList, Json.mkObj keys]
+    IO.println s!"APCFP {j.compress}"
   else if mode == "closure" then
     let mut pairs : Array (String × Json) := #[]
     let mut memo : ConstMemo := {}
