@@ -280,6 +280,39 @@ If one of your subscriptions runs out of quota mid-campaign:
 
 ---
 
+### Campaign token budget
+
+To limit model usage, add these settings to the campaign’s `campaign.toml` before starting Vdash.
+
+```toml
+[budget]
+max_tokens = 1_000_000
+reserve_tokens = 50_000
+count_cached_input = true
+```
+
+Set `count_cached_input = false` to exclude known cache reads from the budget.
+The default counts all tokens. Cache creation, output, unclassified totals from
+older ledgers and estimates always count. Changing the setting recalculates the
+charge from the stored breakdown when Vdash restarts. Individual transcripts
+keep the inclusive `tokens` total and a `token_usage` breakdown across retries
+and repairs.
+
+Omitting `max_tokens` disables campaign metering. When enabled, every pooled attempt
+(including retries, repairs, reviews and monitor questions) reserves tokens before
+launch. The default reservation is 50,000. Calls wait if other reservations leave
+too little room. The final call can reserve the remaining balance. The backend’s
+reported input and output replace the estimate when the call finishes. Missing
+usage or an interrupted process leaves the reservation charged as an estimate.
+
+This limits new calls. A running CLI can exceed its reservation because it reports
+usage at the end of a turn. Once the total reaches the limit, further calls fail
+with exit code 4. Use `vdash status` or `/cost` to see fresh input, cache reads,
+output and unclassified usage. The remaining allowance accounts for estimates
+and current reservations. The ledger lives in `tokens.json` in the external campaign state
+directory and survives restarts. To continue, raise `max_tokens` and restart Vdash.
+Calls made while metering was disabled are excluded.
+
 ## 8. Managing Background Proof Runs from the CLI
 
 You can run and control the proof engine either inside the TUI or headlessly from the shell:

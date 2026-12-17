@@ -421,6 +421,10 @@ falsifier = "gemini"
 worker = ["claude", "gemini"]
 
 [budget]
+# Optional max_tokens enables admission checks across rounds and restarts.
+# max_tokens = 1_000_000
+reserve_tokens = 50_000
+count_cached_input = true
 max_rounds = 20
 max_leads = 3
 max_parallel_lean = 4

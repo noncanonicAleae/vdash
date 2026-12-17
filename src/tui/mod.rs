@@ -496,8 +496,9 @@ fn logs_of(ctx: &Ctx, agent: &str) -> Result<String> {
 
 fn usage_text(ctx: &Ctx) -> String {
     let Ok(st) = util::load_state(&ctx.campaign) else { return "no state".into() };
+    let budget = crate::backend::budget::summary(ctx).unwrap_or_else(|e| Some(e.message));
     if st.usage.is_empty() {
-        return "no agent calls yet".into();
+        return budget.unwrap_or_else(|| "no agent calls yet".into());
     }
     let mut s = String::from("role          backend  calls    time     cost\n");
     let (mut c, mut n) = (0.0, 0);
@@ -509,6 +510,10 @@ fn usage_text(ctx: &Ctx) -> String {
         }
     }
     s.push_str(&format!("{:<13} {:<8} {n:>5} {:>8} {:>8}", "total", "", "", format!("${c:.3}")));
+    if let Some(line) = budget {
+        s.push('\n');
+        s.push_str(&line);
+    }
     s
 }
 

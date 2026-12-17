@@ -108,7 +108,11 @@ pub fn render_summary(s: &Summary) -> String {
 }
 
 pub fn render(ctx: &Ctx) -> Result<String> {
-    Ok(render_summary(&gather(ctx)?))
+    let mut text = render_summary(&gather(ctx)?);
+    if let Some(line) = crate::backend::budget::summary(ctx)? {
+        let _ = writeln!(text, "{line}");
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

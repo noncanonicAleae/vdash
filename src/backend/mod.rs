@@ -2,6 +2,7 @@
 //! scripted fake for tests. Everything above this module calls models through
 //! [`pool::Pool`], never a backend directly.
 
+pub(crate) mod budget;
 pub mod claude;
 pub mod fake;
 pub mod gemini;
