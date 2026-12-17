@@ -385,26 +385,18 @@ pub fn find_campaign(
     env_value: Option<&str>,
     cwd: &Path,
 ) -> Result<Campaign> {
-    if let Some(dir) = explicit {
+    // Child CLIs run inside the campaign. Resolve -C and the environment
+    // against the caller's cwd once, before changing directories.
+    if let Some(dir) = explicit.or_else(|| env_value.filter(|v| !v.is_empty()).map(Path::new)) {
+        let dir = cwd.join(dir);
         if dir.join("campaign.toml").is_file() {
-            return Ok(Campaign::new(dir));
+            let root = fs::canonicalize(&dir).map_err(|e| VdashError::io_path(&dir, e))?;
+            return Ok(Campaign::new(root));
         }
         return Err(VdashError::new(
             2,
             format!("no campaign.toml found in {}", dir.display()),
         ));
-    }
-    if let Some(env_val) = env_value {
-        if !env_val.is_empty() {
-            let dir = PathBuf::from(env_val);
-            if dir.join("campaign.toml").is_file() {
-                return Ok(Campaign::new(dir));
-            }
-            return Err(VdashError::new(
-                2,
-                format!("no campaign.toml found in {}", dir.display()),
-            ));
-        }
     }
     let mut cur: &Path = cwd;
     loop {
@@ -952,6 +944,9 @@ mod tests {
         fs::write(c1.join("campaign.toml"), "").unwrap();
         fs::write(c2.join("campaign.toml"), "").unwrap();
         fs::write(c3.join("campaign.toml"), "").unwrap();
+
+        assert_eq!(find_campaign(Some(Path::new("c1")), None, tmp.path()).unwrap().root, c1);
+        assert_eq!(find_campaign(None, Some("../../.."), &sub).unwrap().root, c3);
 
         // 1. Explicit -C wins over env and cwd
         let found = find_campaign(Some(&c1), Some(c2.to_str().unwrap()), &sub).unwrap();
