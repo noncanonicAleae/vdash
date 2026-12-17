@@ -16,8 +16,8 @@ use clap::{Parser, Subcommand};
 const CLI_BANNER: &str = "\
   ████╗                vdash@lean4
   ██╔═╝                ───────────
-  ██║        ██╗   ██╗ App:      AlphaProof Code, rebuilt for Claude & Gemini
-  █████████╗ ██║   ██║ Backends: claude · gemini (agy)
+  ██║        ██╗   ██╗ App:      AlphaProof Code, rebuilt for Claude, Gemini & Codex
+  █████████╗ ██║   ██║ Backends: claude · gemini (agy) · codex
   ██╔══════╝ ╚██╗ ██╔╝ Verify:   Lean 4 kernel · leanchecker · held-out spec
   ██║         ╚████╔╝  Search:   Mathlib + Loogle (vdash search)
   ██║          ╚═══╝   Trust:    only the gatekeeper accepts a proof
@@ -127,16 +127,16 @@ enum Commands {
     Btw {
         question: String,
     },
-    /// Sign in to your Claude or Gemini account
+    /// Sign in to your Claude, Gemini or Codex account
     Login {
-        /// Backend to sign in to (`claude` or `gemini`); omit to check login status
+        /// Backend to sign in to (`claude`, `gemini` or `codex`); omit to check login status
         backend: Option<String>,
     },
     /// Show or change which backend and model serves each role
     Model {
         /// Optional `default` (restore the built-in Claude/Gemini split),
         /// `refresh [--quiet]` (reread `agy models`, recheck rejected models) or
-        /// `<role|all|claude|gemini> <backend[:model]|model>`
+        /// `<role|all|claude|gemini|codex> <backend[:model]|model>`
         #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -254,6 +254,7 @@ fn detect_available_backends() -> Vec<BackendKind> {
     for (kind, bin) in [
         (BackendKind::Claude, "claude"),
         (BackendKind::Gemini, "agy"),
+        (BackendKind::Codex, "codex"),
     ] {
         let mut cmd = Command::new(bin);
         cmd.arg("--version");

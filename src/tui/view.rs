@@ -21,13 +21,14 @@ pub struct Palette {
     pub faint: Color,
     pub claude: Color,
     pub gemini: Color,
+    pub codex: Color,
     pub text: Color,
 }
 
 pub fn palette() -> Palette {
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         let r = Color::Reset;
-        return Palette { accent: r, good: r, bad: r, warn: r, info: r, muted: r, faint: r, claude: r, gemini: r, text: r };
+        return Palette { accent: r, good: r, bad: r, warn: r, info: r, muted: r, faint: r, claude: r, gemini: r, codex: r, text: r };
     }
     Palette {
         accent: Color::Rgb(160, 140, 255),
@@ -39,6 +40,7 @@ pub fn palette() -> Palette {
         faint: Color::Rgb(78, 84, 104),
         claude: Color::Rgb(222, 128, 94),
         gemini: Color::Rgb(96, 150, 250),
+        codex: Color::Rgb(88, 205, 201),
         text: Color::Reset,
     }
 }
@@ -53,6 +55,7 @@ fn backend_color(p: &Palette, b: &str) -> Color {
     match b {
         "claude" => p.claude,
         "gemini" => p.gemini,
+        "codex" => p.codex,
         _ => p.muted,
     }
 }
@@ -62,6 +65,7 @@ fn who_color(p: &Palette, who: &str) -> Color {
     match base {
         "claude" => p.claude,
         "gemini" => p.gemini,
+        "codex" => p.codex,
         "gate" => p.accent,
         "policy" | "escalation" => p.warn,
         "engine" | "vdash" => p.muted,
@@ -206,8 +210,8 @@ pub fn banner_text() -> String {
     let info = [
         "vdash@lean4",
         "───────────",
-        "App:      AlphaProof Code, rebuilt for Claude and Gemini",
-        "Backends: claude · gemini (agy)",
+        "App:      AlphaProof Code, rebuilt for Claude, Gemini and Codex",
+        "Backends: claude · gemini (agy) · codex",
         "Verify:   Lean 4 kernel · leanchecker · held-out spec",
         "Search:   Mathlib + Loogle (/search, /model, /login)",
         "Trust:    only the gatekeeper accepts a proof",
@@ -243,7 +247,7 @@ fn welcome<'a>(app: &App, p: &Palette, width: usize) -> Vec<TLine<'a>> {
         vec![Span::styled("───────────", Style::default().fg(p.faint))],
         vec![
             Span::styled("App:      ", key_style),
-            Span::styled("AlphaProof Code, rebuilt for Claude and Gemini", Style::default()),
+            Span::styled("AlphaProof Code, rebuilt for Claude, Gemini and Codex", Style::default()),
         ],
         vec![
             Span::styled("Campaign: ", key_style),
@@ -254,6 +258,8 @@ fn welcome<'a>(app: &App, p: &Palette, width: usize) -> Vec<TLine<'a>> {
             Span::styled("claude", Style::default().fg(p.claude).add_modifier(Modifier::BOLD)),
             Span::styled(" · ", Style::default().fg(p.muted)),
             Span::styled("gemini (agy)", Style::default().fg(p.gemini).add_modifier(Modifier::BOLD)),
+            Span::styled(" · ", Style::default().fg(p.muted)),
+            Span::styled("codex", Style::default().fg(p.codex).add_modifier(Modifier::BOLD)),
         ],
         vec![
             Span::styled("Verify:   ", key_style),
@@ -336,7 +342,7 @@ fn header(f: &mut Frame, area: Rect, app: &App, ui: &Ui, p: &Palette) {
         l1.push(Span::styled(format!(" · {}", human_secs(t)), Style::default().fg(p.muted)));
     }
     let mut l2 = vec![Span::raw(" ")];
-    for b in ["claude", "gemini"] {
+    for b in ["claude", "gemini", "codex"] {
         let color = backend_color(p, b);
         let running = app.running_on(b);
         let unavailable = app.backends.get(b).is_some_and(|h| h.unavailable);

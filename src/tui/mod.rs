@@ -337,12 +337,13 @@ fn role_table(ctx: &Ctx, app: &App) -> String {
     }
     s.push('\n');
     s.push_str(&crate::models::catalog_text(&crate::models::current(&ctx.models_cache)));
-    s.push_str("\nChange with:\n  /model <role|all> <backend>[:<model>]   (e.g. /model worker gemini:gemini-4-neon-high)\n  /model <role> gemini,claude             (share a role between both backends)\n  /model <claude|gemini> <model>          (sets the model for all roles on that backend)\n  /model refresh                          (reread `agy models`, recheck rejected models)");
+    s.push_str("\nChange with:\n  /model <role|all> <backend>[:<model>]   (e.g. /model worker gemini:gemini-4-neon-high)\n  /model <role> gemini,claude             (share a role between both backends)\n  /model <claude|gemini|codex> <model>          (sets the model for all roles on that backend)\n  /model refresh                          (reread `agy models`, recheck rejected models)");
     s
 }
 
 pub fn check_backend_login(bin: &str, kind: config::BackendKind) -> (bool, String) {
     match kind {
+        config::BackendKind::Codex => crate::backend::codex::login_status(&[bin.to_string()]),
         config::BackendKind::Claude => {
             let mut cmd = Command::new(bin);
             cmd.args(["auth", "status"]);
@@ -391,16 +392,30 @@ pub fn login_status(cfg: Option<&config::Config>) -> String {
         .and_then(|b| b.command.first())
         .map(String::as_str)
         .unwrap_or("agy");
+    let command = codex_command(cfg);
+    let (_, codex_msg) = crate::backend::codex::login_status(&command);
     let (_, c_msg) = check_backend_login(claude_bin, config::BackendKind::Claude);
     let (_, g_msg) = check_backend_login(gemini_bin, config::BackendKind::Gemini);
     format!(
-        "Account status:\n  • {c_msg}\n  • {g_msg}\n\nSign in interactively with `/login claude` or `/login gemini` (CLI: `vdash login claude` / `vdash login gemini`)."
+        "Account status:\n  • {c_msg}\n  • {g_msg}\n  • {codex_msg}\n\nSign in with /login <backend> or vdash login <backend>."
     )
+}
+
+fn codex_command(cfg: Option<&config::Config>) -> Vec<String> {
+    cfg.and_then(|c| c.backends.get(&config::BackendKind::Codex))
+        .map(|b| b.command.clone()).unwrap_or_else(|| vec!["codex".into()])
 }
 
 pub fn login_interactive(cfg: Option<&config::Config>, backend: &str) -> Result<String> {
     use std::process::Stdio;
     match backend {
+        "codex" => {
+            let command = codex_command(cfg);
+            let status = Command::new(&command[0]).args(&command[1..])
+                .arg("login").status().map_err(|e| VdashError::new(5, e.to_string()))?;
+            if status.success() { Ok("Codex sign-in completed.".into()) }
+            else { Err(VdashError::new(1, format!("Codex login exited with {status}"))) }
+        }
         "claude" => {
             let bin = cfg
                 .and_then(|c| c.backends.get(&config::BackendKind::Claude))
@@ -456,7 +471,7 @@ pub fn login_interactive(cfg: Option<&config::Config>, backend: &str) -> Result<
         }
         other => Err(VdashError::new(
             2,
-            format!("unknown backend '{other}' (expected claude or gemini)"),
+            format!("unknown backend '{other}' (expected claude, gemini or codex)"),
         )),
     }
 }

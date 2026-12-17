@@ -15,10 +15,11 @@ use crate::error::{VdashError, Result};
 pub enum BackendKind {
     Claude,
     Gemini,
+    Codex,
 }
 
 impl BackendKind {
-    pub const ALL: [BackendKind; 2] = [BackendKind::Claude, BackendKind::Gemini];
+    pub const ALL: [BackendKind; 3] = [BackendKind::Claude, BackendKind::Gemini, BackendKind::Codex];
 }
 
 impl fmt::Display for BackendKind {
@@ -26,6 +27,7 @@ impl fmt::Display for BackendKind {
         match self {
             BackendKind::Claude => write!(f, "claude"),
             BackendKind::Gemini => write!(f, "gemini"),
+            BackendKind::Codex => write!(f, "codex"),
         }
     }
 }
@@ -37,6 +39,7 @@ impl FromStr for BackendKind {
         match s {
             "claude" => Ok(BackendKind::Claude),
             "gemini" => Ok(BackendKind::Gemini),
+            "codex" => Ok(BackendKind::Codex),
             other => Err(VdashError::new(2, format!("unknown backend '{other}'"))),
         }
     }
@@ -253,6 +256,7 @@ struct RawBackendCfg {
 struct RawBackends {
     claude: Option<RawBackendCfg>,
     gemini: Option<RawBackendCfg>,
+    codex: Option<RawBackendCfg>,
 }
 
 #[derive(Deserialize)]
@@ -475,37 +479,24 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
         ));
     }
 
-    let claude_raw = raw.backends.claude.unwrap_or_default();
-    let claude_cfg = BackendCfg {
-        command: claude_raw
-            .command
-            .unwrap_or_else(|| vec!["claude".to_string()]),
-        max_concurrent: claude_raw.max_concurrent.unwrap_or(8),
-    };
-    if claude_cfg.command.is_empty() || claude_cfg.max_concurrent < 1 {
-        return Err(VdashError::new(
-            2,
-            "backends.claude: command must be non-empty and max_concurrent >= 1",
-        ));
-    }
-
-    let gemini_raw = raw.backends.gemini.unwrap_or_default();
-    let gemini_cfg = BackendCfg {
-        command: gemini_raw
-            .command
-            .unwrap_or_else(|| vec!["agy".to_string()]),
-        max_concurrent: gemini_raw.max_concurrent.unwrap_or(8),
-    };
-    if gemini_cfg.command.is_empty() || gemini_cfg.max_concurrent < 1 {
-        return Err(VdashError::new(
-            2,
-            "backends.gemini: command must be non-empty and max_concurrent >= 1",
-        ));
-    }
-
     let mut backends = BTreeMap::new();
-    backends.insert(BackendKind::Claude, claude_cfg);
-    backends.insert(BackendKind::Gemini, gemini_cfg);
+    for (kind, bin, raw) in [
+        (BackendKind::Claude, "claude", raw.backends.claude),
+        (BackendKind::Gemini, "agy", raw.backends.gemini),
+        (BackendKind::Codex, "codex", raw.backends.codex),
+    ] {
+        let raw = raw.unwrap_or_default();
+        let cfg = BackendCfg {
+            command: raw.command.unwrap_or_else(|| vec![bin.to_string()]),
+            max_concurrent: raw.max_concurrent.unwrap_or(8),
+        };
+        if cfg.command.is_empty() || cfg.max_concurrent < 1 {
+            return Err(VdashError::new(2, format!(
+                "backends.{kind}: command must be non-empty and max_concurrent >= 1"
+            )));
+        }
+        backends.insert(kind, cfg);
+    }
 
     let mut roles = BTreeMap::new();
     roles.insert(

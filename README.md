@@ -3,8 +3,8 @@
 ```text
   ████╗                vdash@lean4
   ██╔═╝                ───────────
-  ██║        ██╗   ██╗ App:      AlphaProof Code, rebuilt for Claude & Gemini
-  █████████╗ ██║   ██║ Backends: claude · gemini (agy)
+  ██║        ██╗   ██╗ App:      AlphaProof Code, rebuilt for Claude, Gemini & Codex
+  █████████╗ ██║   ██║ Backends: claude · gemini (agy) · codex
   ██╔══════╝ ╚██╗ ██╔╝ Verify:   Lean 4 kernel · leanchecker · held-out spec
   ██║         ╚████╔╝  Search:   Mathlib + Loogle (/search, /model, /login)
   ██║          ╚═══╝   Trust:    only the gatekeeper accepts a proof
@@ -15,7 +15,7 @@
 
 `vdash` is a single, self-contained Rust executable. It coordinates a hierarchical team of AI agents—**Spec Writer**, **Reviewers** (4 lenses), **Architect**, **Orchestrator**, **Team Leads**, **Falsifiers**, **Proof Workers**, **Integrator**, **Critic**, and **Monitor**—to draft, audit, and prove Lean 4 theorems against a specification you approve.
 
-Agents run concurrently through your existing **Claude Code** (`claude`) and **Gemini / Antigravity** (`agy`) CLI subscriptions—no API keys required. If one subscription hits its rate or usage limit, shared roles spill over automatically to the other.
+Agents run concurrently through your existing **Claude Code** (`claude`), **Codex** (`codex`), and **Gemini / Antigravity** (`agy`) CLI subscriptions—no API keys required. If one subscription hits its rate or usage limit, shared roles spill over automatically to the other.
 
 A deterministic **gatekeeper** accepts a solution only when Lean 4 elaborates it from scratch in a clean environment, every target theorem and its transitive definition closure match a held-out copy of the approved specification byte-for-byte in expression structure, no `sorry`, `native_decide`, custom axioms, or kernel bypasses appear anywhere, and `leanchecker` replays the kernel environment cleanly.
 
@@ -37,10 +37,11 @@ Before running a campaign, make sure the following are installed on your system:
      ```
 3. **Git**
    - Required (`git` on `PATH`) for campaign baseline commits, round snapshots, and audit trails.
-4. **At Least One AI CLI Backend (`claude` and/or `agy`)**
+4. **At Least One AI CLI Backend (`claude`, `agy`, or `codex`)**
    - **Claude Code CLI** (`claude` on `PATH`) — uses your Claude Pro / Max / Team subscription.
    - **Google Antigravity CLI** (`agy` on `PATH`) — uses your Gemini subscription.
-   - Having **both** installed is recommended so specification writing and reviewing come from distinct model families and proof rounds run across both pools concurrently.
+   - **OpenAI Codex CLI** (`codex` on `PATH`) uses your ChatGPT login. Assign a campaign role with `vdash model worker codex` or `vdash model worker codex:<model>`. Configure the command and concurrency under `[backends.codex]`.
+   - Having Claude and Gemini installed is recommended so specification writing and reviewing come from distinct model families and proof rounds run across both pools concurrently.
 5. **Optional Tools**
    - `curl`: used by `vdash search` to query the online [Loogle](https://loogle.lean-lang.org) Mathlib4 search API in addition to local `.lean` file search.
    - `lean4export` & `comparator`: if on `PATH`, the gatekeeper runs external export comparison alongside `leanchecker`.
@@ -65,20 +66,21 @@ The compiled `target/release/vdash` binary embeds all role skills, JSON schemas,
 
 ---
 
-## 3. Signing In to Claude & Gemini Accounts
+## 3. Signing In to Claude, Gemini & Codex Accounts
 
-You can check your account status and sign in to either subscription directly from `vdash`—either from the shell or from inside the interactive TUI:
+You can check your account status and sign in to a subscription directly from `vdash`—either from the shell or from inside the interactive TUI:
 
 ### From the CLI
 ```bash
-vdash login           # Check login status of both Claude and Gemini
+vdash login           # Check login status of all backends
+vdash login codex     # Sign in to Codex with ChatGPT
 vdash login claude    # Launch interactive Claude OAuth sign-in
 vdash login gemini    # Launch interactive Gemini (agy) OAuth sign-in
 ```
 
 ### From Within the Interactive App
 ```text
-/login                # Show sign-in status for claude and gemini
+/login                # Show sign-in status for all backends
 /login claude         # Temporarily suspend the TUI, sign in to Claude, and resume
 /login gemini         # Temporarily suspend the TUI, sign in to Gemini, and resume
 ```
@@ -154,12 +156,12 @@ Run `vdash` with no subcommand inside a campaign to open the terminal UI.
 |---|---|
 | `/help` | List all slash commands and usage |
 | `/status` | Show campaign phase, target verdicts, goal counts, and amendment counts |
-| `/login [claude\|gemini]` | Check account status or sign in interactively to Claude or Gemini |
+| `/login [claude\|gemini\|codex]` | Check account status or sign in interactively to a backend |
 | `/model` (or `/model list`) | Show the role → `backend[:model]` table, backend health, and available models |
 | `/model <role\|all> <backend>[:<model>]` | Assign a role (or `all` roles) to a backend and optional model |
 | `/model <role\|all> <backend>,<backend>` | Share a role between backends, e.g. `/model worker gemini,claude`: each call goes to whichever has a free slot |
 | `/model <role\|all> <backend> <model>` | Three-argument shorthand, e.g. `/model worker claude opus` |
-| `/model <claude\|gemini> <model>` | Set the model for every role that uses that backend; a shared role keeps its other backend |
+| `/model <claude\|gemini\|codex> <model>` | Set the model for every role that uses that backend; a shared role keeps its other backend |
 | `/model default` | Restore the default split (Claude: planning, leads, integrator, critic, monitor; Gemini: reviewer, falsifier; workers on both). Also `vdash model default` |
 | `/search <query>` | Search local Mathlib/campaign `.lean` files and online Loogle documentation |
 | `/btw <question>` | Ask the read-only Monitor agent a side question while work continues |
@@ -202,7 +204,7 @@ Agents edit Lean files in place, so by default you only see their summaries. Wit
 
 ---
 
-## 7. Choosing Claude & Gemini Models
+## 7. Choosing Claude, Gemini & Codex Models
 
 Every agent role can be routed to either `claude`, `gemini`, or a list of both (`["claude:sonnet", "gemini:gemini-4-neon-high"]`).
 
@@ -339,7 +341,7 @@ Every operation in the TUI has a corresponding CLI command for scripting or head
 
 ```bash
 vdash [-C <DIR>] init <DIR> --host <HOST_DIR> [--example isort]
-vdash [-C <DIR>] login [claude|gemini]
+vdash [-C <DIR>] login [claude|gemini|codex]
 vdash [-C <DIR>] doctor
 vdash [-C <DIR>] model [<role|all|claude|gemini> <backend[:model]|model>]
 vdash [-C <DIR>] search [--offline] <QUERY>...
