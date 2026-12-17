@@ -247,7 +247,7 @@ fn hash_dir_files(hasher: &mut Sha256, label: &[u8], dir: &Path) {
 /// in `.heldout/`, `amendments/`, `Apc.Solution`'s closure, or policy changed.
 pub fn input_digest(ctx: &Ctx) -> Result<String> {
     let mut hasher = Sha256::new();
-    hasher.update(b"gate-input-v1\n");
+    hasher.update(b"gate-input-v2\n");
     hasher.update(ctx.cfg.id.as_bytes());
     hasher.update(b"\0");
     hasher.update(ctx.pkg().as_bytes());
@@ -316,6 +316,27 @@ pub fn input_digest(ctx: &Ctx) -> Result<String> {
     Ok(hex)
 }
 
+// Pair destructuring in a target type generates a matcher in each root module.
+// Compare its definition and all dependencies just as for any other local constant.
+fn same_target_matcher(
+    target: &str,
+    name: &str,
+    challenge: &fingerprint::ClosureEntry,
+    solution: &fingerprint::ClosureEntry,
+    challenge_module: &str,
+    solution_module: &str,
+) -> bool {
+    name.rsplit_once('.').is_some_and(|(parent, _)| parent == target)
+        && challenge.matcher
+        && solution.matcher
+        && !challenge.ext
+        && !solution.ext
+        && challenge.module == challenge_module
+        && solution.module == solution_module
+        && challenge.ser.is_some()
+        && challenge.ser == solution.ser
+}
+
 pub fn run(ctx: &Ctx) -> Result<Verdict> {
     run_with_opts(ctx, false)
 }
@@ -359,7 +380,7 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
         .map(|a| a.manifest_hash)
         .unwrap_or_default();
     let chal_key = sha256_hex_bytes(
-        format!("chal-v1\0{anchor_manifest_hash}\0{tc}\0{host_lp}").as_bytes(),
+        format!("chal-v2\0{anchor_manifest_hash}\0{tc}\0{host_lp}").as_bytes(),
     );
     let chal_fps_name = format!("chal_fps_{chal_key}.json");
     let chal_fps_path = cache_root.join(&chal_fps_name);
@@ -612,7 +633,7 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
         let cached = sol_keys.get(&sol_mod).and_then(|sk| {
             jsonio::read_json::<CachedSolFps>(&sol_fps_path)
                 .ok()
-                .filter(|c| c.version == 1 && &c.sol_key == sk && c.target_names == target_names)
+                .filter(|c| c.version == 2 && &c.sol_key == sk && c.target_names == target_names)
                 .map(|c| c.fps)
         });
         match cached {
@@ -622,7 +643,7 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
                     fingerprint::closure(ctx, &sol_tree, &sol_build, &sol_mod, &target_names)?;
                 if let Some(sk) = sol_keys.get(&sol_mod) {
                     let cached_entry = CachedSolFps {
-                        version: 1,
+                        version: 2,
                         sol_key: sk.clone(),
                         target_names: target_names.clone(),
                         fps: fps.clone(),
@@ -647,6 +668,7 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
     );
 
     // Step 6: Per-target comparison
+    let chal_mod = ctx.challenge_mod();
     let mut targets_out = BTreeMap::new();
     for (tname, c_tfp) in &chal_fps {
         let mut reasons = Vec::new();
@@ -673,10 +695,13 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
                 let mut added = Vec::new();
                 let mut removed = Vec::new();
 
+                let mut matched = BTreeSet::new();
                 for (k, c_ce) in &c_tfp.closure {
                     match s_tfp.closure.get(k) {
                         Some(s_ce) => {
-                            if c_ce != s_ce && changed.len() < 10 {
+                            if same_target_matcher(tname, k, c_ce, s_ce, &chal_mod, &sol_mod) {
+                                matched.insert(k);
+                            } else if c_ce != s_ce && changed.len() < 10 {
                                 changed.push(k.clone());
                             }
                         }
@@ -704,6 +729,7 @@ pub fn run_with_opts(ctx: &Ctx, fresh: bool) -> Result<Verdict> {
                 let spec_mod = format!("{}.Spec", ctx.pkg());
                 for (cname, ce) in &s_tfp.closure {
                     if !ce.ext
+                        && !matched.contains(cname)
                         && ce.module != spec_mod
                         && !ce.module.starts_with(&spec_prefix)
                         && untrusted.len() < 10
@@ -916,6 +942,38 @@ mod tests {
     use crate::config::BackendKind;
     use crate::jsonio;
     use crate::paths;
+
+    #[test]
+    fn only_identical_registered_matchers_in_the_two_target_modules_qualify() {
+        let challenge = fingerprint::ClosureEntry {
+            module: "Pilot.Challenge".into(),
+            ext: false,
+            matcher: true,
+            ser: Some("body".into()),
+        };
+        let solution = fingerprint::ClosureEntry {
+            module: "Pilot.Solution".into(),
+            ..challenge.clone()
+        };
+        let matches = |name: &str, c: &fingerprint::ClosureEntry, s: &fingerprint::ClosureEntry| {
+            same_target_matcher("Proven.t", name, c, s, "Pilot.Challenge", "Pilot.Solution")
+        };
+        let name = "Proven.t.match_1";
+        assert!(matches(name, &challenge, &solution));
+        assert!(!matches("Proven.other.match_1", &challenge, &solution));
+        let mut altered = solution.clone();
+        altered.ser = Some("different".into());
+        assert!(!matches(name, &challenge, &altered));
+        altered = solution.clone();
+        altered.matcher = false;
+        assert!(!matches(name, &challenge, &altered));
+        altered = solution.clone();
+        altered.module = "Pilot.Proof.Helper".into();
+        assert!(!matches(name, &challenge, &altered));
+        let mut fake = challenge.clone();
+        fake.matcher = false;
+        assert!(!matches(name, &fake, &solution));
+    }
 
     fn mk_gate_ctx(tmp: &TempDir) -> (Ctx, PathBuf, PathBuf, PathBuf, PathBuf, Vec<String>) {
         let host = tmp.path().join("host");

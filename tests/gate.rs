@@ -482,3 +482,23 @@ fn gate_cache_reuses_unchanged_parallel_leanchecker_and_fresh_rebuilds() {
     let v_fresh: Verdict = serde_json::from_slice(&out_fresh).unwrap();
     assert_eq!(v_fresh, v3);
 }
+
+#[test]
+fn target_pair_destructuring_preserves_the_matcher_across_modules() {
+    require_lean!();
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("matcher");
+    paths::init_campaign(&dir, common::real_host_project(), None, &[]).unwrap();
+    let ctx = Ctx::for_test(&dir, tmp.path().join("state")).unwrap();
+    let statement = "import Lean\ntheorem Proven.pair (p : Nat × Nat) : let (a, b) := p; a = a := ";
+    fs::write(ctx.challenge_file(), format!("{statement}sorry\n")).unwrap();
+    fs::write(ctx.solution_file(), format!("{statement}by cases p; rfl\n")).unwrap();
+    vdash::approve::approve(&ctx).unwrap();
+    let verdict = gate::run(&ctx).unwrap();
+    assert!(verdict.ok, "{verdict:?}");
+    assert!(gate::run(&ctx).unwrap().ok);
+
+    fs::write(ctx.solution_file(), format!("{statement}sorry\n")).unwrap();
+    let failed = gate::run(&ctx).unwrap();
+    assert!(failed.targets["Proven.pair"].reasons.contains(&ReasonCode::BadAxioms));
+}
