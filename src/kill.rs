@@ -144,13 +144,22 @@ mod tests {
         let ctx = Ctx::for_test(&camp, &state).unwrap();
         assert!(kill(&ctx).is_err(), "no engine yet");
         let lock = state.join("engine.lock");
+        let late_pid_file = state.join("late-child.pid");
         // A stand-in engine: holds the engine lock, records its pid, runs a child.
         let mut eng = Command::new("flock")
             .arg(&lock)
             .args(["sh", "-c"])
-            // Ignores SIGTERM like a busy engine, and starts a "retry" child after the
-            // kill began; that late child must not survive as an orphan.
-            .arg(format!("trap '' TERM; echo $$ > {}; sleep 60 & sleep 1; (exec -a vdash-late-child-$$ sleep 61) & wait", lock.display()))
+            // Start a retry when kill signals the engine, after its first descendant scan.
+            .arg(r#"
+                trap 'sleep 60 & echo $! > "$2"' TERM
+                sleep 60 &
+                echo $$ > "$1"
+                wait
+                wait
+            "#)
+            .arg("stand-in-engine")
+            .arg(&lock)
+            .arg(&late_pid_file)
             .spawn()
             .unwrap();
         let start = Instant::now();
@@ -162,13 +171,14 @@ mod tests {
         assert!(msg.contains(&pid.to_string()), "{msg}");
         assert!(msg.contains("had to SIGKILL"), "{msg}");
         thread::sleep(Duration::from_millis(300));
-        let late = format!("vdash-late-child-{pid}");
-        let survivors: Vec<u32> = process_table()
-            .into_iter()
-            .map(|(p, _)| p)
-            .filter(|p| fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&late)) && alive(*p))
-            .collect();
-        assert!(survivors.is_empty(), "late child survived the kill: {survivors:?}");
+        let late: u32 = fs::read_to_string(late_pid_file)
+            .expect("engine started a retry after SIGTERM")
+            .trim().parse().unwrap();
+        // A killed child can remain a zombie until init reaps it.
+        match fs::read(format!("/proc/{late}/cmdline")) {
+            Ok(cmdline) => assert!(cmdline.is_empty(), "late child {late} survived the kill"),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound),
+        }
         let _ = eng.wait();
         assert!(events::engine_running(&ctx).is_none());
         assert!(!alive(pid));
