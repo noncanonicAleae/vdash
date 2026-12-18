@@ -487,7 +487,9 @@ from its beginning, so every stage must be idempotent.
 ```
 Validation: ids unique; `depends_on` ids exist and form no cycle; `file` is
 `lean/Apc/Solution.lean` or under `lean/Apc/Proof/`; every target in `state.targets`
-has exactly one goal of kind `target`; `lean_name` starts with `Apc.`.
+has exactly one goal of kind `target` with its exact approved name, regardless of
+namespace. Additional targets are invalid. Lemma and witness names start with the
+campaign package prefix.
 
 ### 3.5 Gate verdict (also `vdash gate --json`)
 ```json

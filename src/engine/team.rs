@@ -574,29 +574,20 @@ pub fn verify_claim(ctx: &Ctx, file: &str, names: &[String], defs: &[(String, St
     // Witnesses: one `closure` run gives kind and axioms for every name as well as
     // the witnesses' closures, instead of an `axioms` run followed by a `closure` run.
     let (module, _) = build_checked(ctx, file, true)?;
-    let (tree, build_dir) = (ctx.campaign.lean_dir(), ctx.campaign.build_work_dir());
-    let fps = match fingerprint::closure(ctx, &tree, &build_dir, &module, &all) {
-        Ok(fps) => {
-            let info: BTreeMap<String, fingerprint::DeclInfo> = fps
-                .iter()
-                .map(|(n, f)| (n.clone(), fingerprint::DeclInfo { exists: true, kind: f.kind.clone(), axioms: f.axioms.clone(), statement: None }))
-                .collect();
-            decls_are_theorems(file, &all, &info)?;
-            fps
-        }
-        // Fall back to the two separate runs if the closure run itself failed.
-        Err(_) => {
-            check_decls(ctx, file, &all)?;
-            let ws: Vec<String> = defs.iter().map(|(_, w)| w.clone()).collect();
-            fingerprint::closure(ctx, &tree, &build_dir, &module, &ws).map_err(|e| e.message)?
-        }
-    };
-    {
-        for (d, w) in defs {
-            let mentions = fps.get(w).is_some_and(|f| f.closure.contains_key(d));
-            if !mentions {
-                return Err(format!("witness {w} does not mention {d}"));
-            }
+    let (fps, aliases) = fingerprint::witness_closure(ctx, &module, &all).map_err(|e| e.message)?;
+    let resolve = |name: &String| aliases.get(name).cloned().unwrap_or_else(|| name.clone());
+    // Public claims must match exactly. Only the definition/witness pairs
+    // may refer to a module-local private declaration by its source name.
+    let mut required = names.to_vec();
+    required.extend(defs.iter().map(|(_, witness)| resolve(witness)));
+    let info = fps.iter().map(|(n, f)| (n.clone(), fingerprint::DeclInfo {
+        exists: true, kind: f.kind.clone(), axioms: f.axioms.clone(), statement: None,
+    })).collect();
+    decls_are_theorems(file, &required, &info)?;
+    for (d, w) in defs {
+        let witness = &fps[&resolve(w)];
+        if witness.module != module || !witness.closure.get(&resolve(d)).is_some_and(|entry| entry.module == module) {
+            return Err(format!("witness {w} does not mention {d} in {file}"));
         }
     }
     Ok(())
@@ -822,6 +813,7 @@ pub fn plan(eng: &mut Engine, round: u32) -> Result<()> {
         return Ok(());
     }
     let st = eng.state()?;
+    let approved_targets = st.targets.keys().cloned().collect::<Vec<_>>().join("\n");
     let rev = old.as_ref().map(|p| p.revision + 1).unwrap_or(1);
     let strategy = fs::read_to_string(eng.ctx.campaign.strategy_file()).unwrap_or_default();
     let sol_rel = eng.ctx.solution_rel();
@@ -833,6 +825,7 @@ pub fn plan(eng: &mut Engine, round: u32) -> Result<()> {
         ),
     )
     .section("challenge", challenge_text(&eng.ctx))
+    .section("approved_targets", &approved_targets)
     .section("import_graph", old.as_ref().map(|p| import_graph_text(eng, p)).unwrap_or_default())
     .section("current_plan", old.as_ref().map(|p| serde_json::to_string_pretty(&plan::with_repairs(p, vec![])).unwrap_or_default()).unwrap_or_default())
     .section("goal_status", st.goals.iter().map(|(k, g)| format!("{k}: {}", g.status)).collect::<Vec<_>>().join("\n"))
@@ -847,6 +840,7 @@ pub fn plan(eng: &mut Engine, round: u32) -> Result<()> {
             // One repair call with the validation errors.
             let fix = Request::new(Role::Architect, Reply::Architect, "Your plan was rejected. Fix every error listed and reply with the complete corrected plan.")
                 .section("challenge", challenge_text(&eng.ctx))
+                .section("approved_targets", approved_targets)
                 .section("rejected_plan", json!({"goals": g}).to_string())
                 .section("errors", errs.join("\n"))
                 .label("plan");
