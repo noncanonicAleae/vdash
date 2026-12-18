@@ -477,3 +477,64 @@ fn engine_in_memory_gate_cache_handles_unchanged_and_changed_rounds() {
     let gate_evs: Vec<_> = evs.iter().filter(|e| e.kind == "gate").collect();
     assert_eq!(gate_evs.len(), 4, "expected 4 gate events across 2 rounds: {gate_evs:?}");
 }
+
+#[test]
+fn strategy_and_resolved_escalations_reach_orchestrator_leads_and_workers() {
+    require_lean!();
+    let tmp = TempDir::new().unwrap();
+    let ctx = approved_isort(&tmp);
+    fs::write(ctx.campaign.strategy_file(), "\n## Guidance (2026-11-22)\n\nProve the main theorem unconditionally.\n").unwrap();
+    vdash::escalation::write_lead(&ctx, 1, "L1", "Goal is equivalent to main theorem; weaken it?").unwrap().unwrap();
+    vdash::escalation::resolve(&ctx, 1, &[1], "No, keep it unconditional.", "user").unwrap();
+
+    let fb = Arc::new(FakeBackend::new(BackendKind::Claude));
+    let goals: Vec<_> = TARGETS
+        .iter()
+        .enumerate()
+        .map(|(i, t)| json!({"id": format!("t{}", i + 1), "kind": "target", "lean_name": t, "statement": format!("see Challenge.lean: {t}"), "file": "lean/Apc/Solution.lean", "depends_on": [], "parent_target": t}))
+        .collect();
+    fb.reply(Role::Architect, json!({"goals": goals, "rationale": "direct"}));
+    fb.reply(Role::Orchestrator, json!({
+        "leads": [{"lead_id": "L1", "goal_ids": ["t1", "t2", "t3", "t4"], "brief": "prove t1"}],
+        "revise_plan": false,
+        "integrate": false,
+        "notes": "ok"
+    }));
+    fb.reply(Role::TeamLead, json!({
+        "refute": [],
+        "shared": {"definitions": [], "lemma_statements": [], "conventions": ""},
+        "assignments": [{"goal_id": "t1", "file": "lean/Apc/Solution.lean", "instructions": "do it", "existing_lemmas": []}]
+    }));
+    let root = ctx.campaign.root.clone();
+    fb.func(Role::Worker, move |_call| {
+        fs::write(root.join("lean/Apc/Solution.lean"), paths::isort_reference_solution("Apc")).unwrap();
+        worker_reply("t1", &TARGETS)
+    });
+    fb.reply(Role::TeamLead, json!({
+        "summary": "done",
+        "goal_status": {"t1": "claimed"},
+        "notes": "done",
+        "bulletin": [],
+        "amendments": [],
+        "escalations": []
+    }));
+
+    let seen = fb.clone();
+    let pool = Pool::new(&ctx, vec![fb]);
+    assert_eq!(run(&ctx, &pool, 1, false), 0);
+
+    let calls = seen.calls.lock().unwrap();
+    let orch = calls.iter().find(|c| c.role == Role::Orchestrator).expect("orchestrator call");
+    assert!(orch.prompt.contains("<strategy>") && orch.prompt.contains("Prove the main theorem unconditionally."), "{}", orch.prompt);
+    assert!(orch.prompt.contains("<resolved_escalations>") && orch.prompt.contains("No, keep it unconditional."), "{}", orch.prompt);
+
+    let lead_calls: Vec<_> = calls.iter().filter(|c| c.role == Role::TeamLead).collect();
+    assert_eq!(lead_calls.len(), 2, "expected plan and summary lead calls");
+    assert!(lead_calls[0].prompt.contains("<strategy>") && lead_calls[0].prompt.contains("Prove the main theorem unconditionally."));
+    assert!(lead_calls[1].prompt.contains("<strategy>") && lead_calls[1].prompt.contains("Prove the main theorem unconditionally."));
+    assert!(lead_calls[1].prompt.contains("<resolved_escalations>") && lead_calls[1].prompt.contains("No, keep it unconditional."));
+    assert!(lead_calls[1].prompt.contains("<brief>") && lead_calls[1].prompt.contains("prove t1"));
+
+    let worker = calls.iter().find(|c| c.role == Role::Worker).expect("worker call");
+    assert!(worker.prompt.contains("<strategy>") && worker.prompt.contains("Prove the main theorem unconditionally."));
+}
