@@ -327,6 +327,13 @@ pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<
     Ok(vs)
 }
 
+// Capture the config before dispatch, never from a potentially modified file on resume.
+fn initial_round_data(ctx: &Ctx, revise_plan: bool) -> Result<Value> {
+    let path = ctx.campaign.root.join("campaign.toml");
+    let bytes = std::fs::read(&path).map_err(|e| VdashError::io_path(&path, e))?;
+    Ok(json!({"revise_plan": revise_plan, "engine_files": {"campaign.toml": util::sha256_hex(&bytes)}}))
+}
+
 fn all_accepted(s: &State) -> bool {
     !s.targets.is_empty() && s.targets.values().all(|t| t.accepted)
 }
@@ -379,9 +386,10 @@ impl<'p> Engine<'p> {
                     let r = st.round + 1;
                     let carry = st.round_data.get("next_revise_plan").and_then(Value::as_bool).unwrap_or(false);
                     self.snap = None;
+                    let round_data = initial_round_data(&self.ctx, carry)?;
                     self.update(|s| {
                         s.round = r;
-                        s.round_data = json!({"revise_plan": carry});
+                        s.round_data = round_data;
                     })?;
                     (r, 0)
                 }
@@ -555,6 +563,16 @@ mod tests {
         std::fs::write(camp.join("plan.json"), "{\"revision\": 5}\n").unwrap();
         util::commit_all(&ctx.campaign, "baseline").unwrap();
         let toml = std::fs::read_to_string(camp.join("campaign.toml")).unwrap();
+
+        // A local budget change predating the round survives a mid-round restart.
+        let custom = format!("{toml}\n[budget]\nmax_tokens = 1000000\ncount_cached_input = false\n");
+        std::fs::write(camp.join("campaign.toml"), &custom).unwrap();
+        let data = initial_round_data(&ctx, false).unwrap();
+        util::update_state(&ctx.campaign, |s| s.round_data = data).unwrap();
+        assert!(enforce_against_git(&ctx, &BTreeSet::new()).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(camp.join("campaign.toml")).unwrap(), custom);
+        std::fs::write(camp.join("campaign.toml"), "agent edit").unwrap();
+        assert_eq!(enforce_against_git(&ctx, &BTreeSet::new()).unwrap()[0].path, "campaign.toml");
 
         // The engine writes a new plan and config mid-round, then is killed.
         std::fs::write(camp.join("plan.json"), "{\"revision\": 6}\n").unwrap();
