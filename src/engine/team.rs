@@ -779,6 +779,10 @@ pub fn open_escalations_text(ctx: &Ctx) -> String {
     crate::escalation::open(ctx).iter().map(|e| e.line()).collect::<Vec<_>>().join("\n")
 }
 
+fn strategy_text(ctx: &Ctx) -> String {
+    fs::read_to_string(ctx.campaign.strategy_file()).unwrap_or_default()
+}
+
 // ------------------------------------------------------------------ plan
 
 fn fallback_plan(eng: &Engine, revision: u32) -> Plan {
@@ -907,8 +911,10 @@ pub fn orchestrate(eng: &mut Engine, round: u32) -> Result<()> {
     .section("import_graph", import_graph_text(eng, &plan))
     .section("lead_summaries", summaries)
     .section("gate_verdicts", verdicts)
+    .section("strategy", strategy_text(&eng.ctx))
     .section("guidance", st.pending_guidance.join("\n\n"))
     .section("escalations", escalations)
+    .section("resolved_escalations", crate::escalation::resolved_text(&eng.ctx))
     .section("slow_modules", slow)
     .section("bulletin", bulletin_tail(&eng.ctx))
     .label("orchestrate");
@@ -1031,6 +1037,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
     let notes = fs::read_to_string(ctx.campaign.lead_notes_file(id)).unwrap_or_default();
     let verified = verified_lemmas(eng, plan);
     let has_target = plan.goals.iter().any(|g| mine.contains(&g.id) && g.kind == "target");
+    let strategy = strategy_text(ctx);
     // (a) plan
     let req = Request::new(
         Role::TeamLead,
@@ -1038,6 +1045,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
         format!("You are lead {id}, round {round}. Reply with a PLAN for this round. Each assignment gets its own file."),
     )
     .section("brief", lead.brief.clone())
+    .section("strategy", strategy.clone())
     .section("goals", goals_listing(eng, plan, Some(&mine)))
     .section("lead_notes", notes)
     .section("verified_lemmas", verified.clone())
@@ -1164,6 +1172,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
                         };
                         Request::new(Role::Worker, Reply::Worker, task)
                             .section("goal", format!("goal_id: {}\nkind: {}\nlean_name: {}\nfile: {}\nstatement:\n{}", g.id, g.kind, g.lean_name, a.file, g.statement))
+                            .section("strategy", strategy_text(&eng.ctx))
                             .section("instructions", a.instructions.clone())
                             .section("shared", shared.clone())
                             .section("existing_lemmas", a.existing.join("\n"))
@@ -1205,11 +1214,14 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
         Reply::LeadSummary,
         format!("You are lead {id}, round {round}. Reply with a SUMMARY of this round. Note that the engine re-checks every claim; report what workers say, flagged as claims."),
     )
+    .section("brief", lead.brief.clone())
+    .section("strategy", strategy)
     .section("goals", goals_listing(eng, plan, Some(&mine)))
     .section("plan", serde_json::to_string_pretty(&lp).unwrap_or_default())
     .section("falsifiers", serde_json::to_string_pretty(&fals).unwrap_or_default())
     .section("workers", serde_json::to_string_pretty(&compact).unwrap_or_default())
     .section("open_escalations", open_escalations_text(ctx))
+    .section("resolved_escalations", crate::escalation::resolved_text(ctx))
     .label(id);
     let (_, out) = agents::run(ctx, eng.pool, round, req)?;
     let summ = out.ok().cloned().unwrap_or_else(|| {

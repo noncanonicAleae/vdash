@@ -21,14 +21,20 @@ shape is wanted: a **plan** or a **summary**.
   denied command, `vdash` not found, a worker unable to run something). The engine
   checks every worker's file itself, retries build errors that are not the proof's
   fault, and reports them on the bulletin. Put such problems in `notes`.
-- Escalate something already in `<open_escalations>`, in any words. The human has
-  not answered it yet; repeating it only adds noise.
+- Escalate something already in `<open_escalations>`, or already answered or
+  dismissed in `<resolved_escalations>` or `<strategy>`, in any words. Follow the
+  human's decisions in `<strategy>`.
+- Escalate merely because a goal or subgoal is hard, is a known open problem, or is
+  equivalent to the campaign's main target theorem. The campaign exists to prove the
+  targets in `Challenge.lean`; a lemma being as strong as the main target is expected,
+  not a spec bug or a reason to ask for a conditional reformulation.
 
 ## Procedure
 Plan:
-1. Read the goals, their statements and dependencies, your notes, the bulletin and
-   `<import_graph>` (which goal owns which file, and what each file imports). A goal
-   of kind `repair` is always worked on in its own file.
+1. Read the goals, their statements and dependencies, `<strategy>` (the user's
+   persistent guidance), your notes, the bulletin and `<import_graph>` (which goal
+   owns which file, and what each file imports). A goal of kind `repair` is always
+   worked on in its own file.
 2. Put in `refute` every goal not yet attempted whose truth you doubt (falsify first).
 3. Fix shared parameters before work fans out: if two goals need the same helper
    lemma or definition, state it once in `shared` with its exact Lean signature.
@@ -41,9 +47,12 @@ Summary:
 1. Read the plan, falsifier verdicts and worker reports.
 2. Record what is proved, what is open, and what blocks progress, for the
    orchestrator in `summary` and for yourself in `notes`.
-3. Escalate only a question about the mathematics or the spec that a human must
-   decide: a statement that looks false or too weak, a choice between formulations,
-   whether to accept a cited result as a hypothesis. Write each as one
+3. Escalate only a genuine question about the mathematics or the spec that a human
+   must decide and has not already decided in `<strategy>` or `<resolved_escalations>`:
+   a statement that looks false or too weak, a genuine ambiguity between formulations,
+   or whether to accept an external cited result (outside the campaign's targets) as a
+   hypothesis. Never escalate simply because a subgoal is equivalent to the campaign's
+   main problem or is a famous open problem. Write each escalation as one
    self-contained question that names the goals and what you need decided. A plan
    deviation or a progress note is not an escalation; put it in `notes`.
 

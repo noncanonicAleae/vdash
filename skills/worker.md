@@ -45,9 +45,9 @@ and list in `lean_names` the theorems you kept or fixed.
   A predicate nobody can satisfy makes every lemma about it vacuous.
 
 ## Procedure
-1. Read the goal statement and the definitions it mentions. Read the lemmas your lead
-   listed under existing lemmas and the shared statements fixed for this round; use
-   those exact names and statements.
+1. Read the goal statement, the definitions it mentions, and `<strategy>` (if present).
+   Read the lemmas your lead listed under existing lemmas and the shared statements
+   fixed for this round; use those exact names and statements.
 2. If the statement looks false, try a small concrete counterexample with `decide` or
    `#eval` in your file. If it is false, stop: report `stuck` with the counterexample.
    If it is false because of the spec itself, also fill in `amendment`.

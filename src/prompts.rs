@@ -11,7 +11,8 @@ pub fn budget(section: &str) -> (usize, bool) {
         "summary" | "lead_summaries" => (1500 * 4, false),
         "diagnostics" => (4000, false),
         "file" | "spec" | "spec_files" | "challenge" => (30000, false),
-        "guidance" => (3000, true),
+        "guidance" | "resolved_escalations" => (3000, true),
+        "strategy" => (6000, true),
         "events" => (6000, true),
         "import_graph" => (8000, false),
         _ => (12000, false),
@@ -84,5 +85,17 @@ mod tests {
         let s = "é".repeat(5000);
         let p = build("t", &[("diagnostics", s)]);
         assert!(p.contains("characters omitted"));
+    }
+
+    #[test]
+    fn strategy_and_resolved_escalations_keep_tail() {
+        let strat: String = (0..1000).map(|i| format!("guidance {i}\n")).collect();
+        let p = build("t", &[("strategy", strat)]);
+        assert!(p.contains("guidance 999"));
+        assert!(!p.contains("guidance 0\n"));
+        let res: String = (0..1000).map(|i| format!("resolved {i}\n")).collect();
+        let p = build("t", &[("resolved_escalations", res)]);
+        assert!(p.contains("resolved 999"));
+        assert!(!p.contains("resolved 0\n"));
     }
 }

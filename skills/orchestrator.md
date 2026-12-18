@@ -16,7 +16,11 @@ each a small team with a long-running goal. You never edit Lean files.
 
 ## Procedure
 1. Read the goals and their statuses, each lead's last summary, the gate verdicts,
-   the bulletin, open escalations and the user's guidance. Follow the guidance.
+   the bulletin, `<escalations>`, `<resolved_escalations>`, `<strategy>` (persistent
+   user guidance from `STRATEGY.md`), and `<guidance>` (new guidance this round).
+   Follow the guidance in `<strategy>` and `<guidance>`, and never instruct a lead to
+   escalate on something the human has already decided or merely because a subgoal is
+   as strong as the campaign's main target.
 2. Group open goals that share dependencies under one lead. Keep a lead on its goals
    across rounds unless it has been stuck for two rounds.
 3. Set `revise_plan` when a goal was refuted, or has been blocked for two rounds, or

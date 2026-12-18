@@ -149,6 +149,53 @@ pub fn open(ctx: &Ctx) -> Vec<Escalation> {
     list(ctx).into_iter().filter(Escalation::is_open).collect()
 }
 
+fn resolution_of(text: &str) -> String {
+    let mut lines = text.lines();
+    let mut found = false;
+    let mut parts = Vec::new();
+    for line in &mut lines {
+        if line.trim().starts_with("## Resolution") {
+            found = true;
+            parts.clear();
+            continue;
+        }
+        if found {
+            let t = line.trim();
+            if !t.is_empty() {
+                parts.push(t);
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+/// Compact summary of resolved/closed escalations, one per line, so agents know
+/// what the human has already answered or dismissed and do not re-ask it.
+pub fn resolved_text(ctx: &Ctx) -> String {
+    let mut lines = Vec::new();
+    for e in list(ctx) {
+        if e.is_open() {
+            continue;
+        }
+        let round = e.round.map(|r| format!("round {r}, ")).unwrap_or_default();
+        let mut s: String = e.summary.chars().take(160).collect();
+        if e.summary.chars().count() > 160 {
+            s.push('…');
+        }
+        let res = fs::read_to_string(ctx.campaign.root.join(&e.rel)).map(|t| resolution_of(&t)).unwrap_or_default();
+        let mut r: String = res.chars().take(200).collect();
+        if res.chars().count() > 200 {
+            r.push('…');
+        }
+        if r.is_empty() {
+            lines.push(format!("#{} ({round}from {}, {}): {s}", e.n, e.from, e.status));
+        } else {
+            lines.push(format!("#{} ({round}from {}, {}): {s} -> {r}", e.n, e.from, e.status));
+        }
+    }
+    lines.join("\n")
+}
+
 fn words(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 3)
@@ -610,5 +657,20 @@ mod tests {
         assert!(t.contains("1 open."));
         let t = list_text(&ctx, true);
         assert!(t.contains("#1   resolved"), "{t}");
+    }
+
+    #[test]
+    fn resolved_text_lists_answered_and_dismissed_and_omits_open() {
+        let (_t, ctx) = setup();
+        assert!(resolved_text(&ctx).is_empty());
+        write_lead(&ctx, 1, "L1", "Goal G is equivalent to the main theorem; weaken it?").unwrap().unwrap();
+        write_lead(&ctx, 2, "L2", "Another subgoal is also equivalent to the main theorem?").unwrap().unwrap();
+        write_lead(&ctx, 3, "L3", "Still open question about definition X?").unwrap().unwrap();
+        resolve(&ctx, 2, &[1], "No, prove it unconditionally.", "user").unwrap();
+        resolve(&ctx, 3, &[2], "", "user").unwrap();
+        let out = resolved_text(&ctx);
+        assert!(out.contains("#1 (round 1, from L1, resolved): Goal G is equivalent to the main theorem; weaken it? -> No, prove it unconditionally."), "{out}");
+        assert!(out.contains("#2 (round 2, from L2, resolved): Another subgoal is also equivalent to the main theorem? -> Dismissed without an answer."), "{out}");
+        assert!(!out.contains("#3 "), "{out}");
     }
 }
