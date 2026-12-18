@@ -563,21 +563,23 @@ pub fn draw(f: &mut Frame, app: &App, ui: &Ui) {
     // Completion popup above the input.
     if !ui.completions.is_empty() {
         let n = ui.completions.len().min(8) as u16;
-        let w = main.width.min(70);
-        let r = Rect { x: input.x, y: input.y.saturating_sub(n + 2), width: w, height: n + 2 };
         let first = ui.completion_idx.saturating_sub(7);
-        let rows: Vec<TLine> = ui
-            .completions
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(8)
+        let visible = ui.completions.iter().enumerate().skip(first).take(8);
+        let (name_width, desc_width) = visible.clone().fold((0, 0), |(name, desc), (_, c)| {
+            (name.max(c.chars().count()), desc.max(Span::raw(commands::describe(c)).width()))
+        });
+        // Allow for two borders and three spaces. On narrow screens give
+        // command padding back to the description before clipping it.
+        let width = (18 + desc_width + 5).max(main.width.min(70) as usize).min(input.width as usize);
+        let label_width = width.saturating_sub(desc_width + 5).max(name_width).min(18);
+        let r = Rect { x: input.x, y: input.y.saturating_sub(n + 2), width: width as u16, height: n + 2 };
+        let rows: Vec<TLine> = visible
             .map(|(i, c)| {
                 let sel = i == ui.completion_idx;
                 let st = if sel { Style::default().fg(Color::Black).bg(p.accent) } else { Style::default() };
                 let desc = commands::describe(c);
                 TLine::from(vec![
-                    Span::styled(format!(" {c:<18}"), st.add_modifier(Modifier::BOLD)),
+                    Span::styled(format!(" {c:<label_width$}"), st.add_modifier(Modifier::BOLD)),
                     Span::styled(format!(" {desc} "), if sel { st } else { Style::default().fg(p.muted) }),
                 ])
             })
@@ -674,6 +676,24 @@ mod tests {
         assert!(!s.contains("agents 0"), "no side panel on a fresh campaign");
         assert!(s.contains("/status"));
         assert!(s.contains("campaign summary"));
+    }
+
+    #[test]
+    fn completion_popup_fits_descriptions_without_adding_rows() {
+        let app = fixture();
+        let ui = Ui {
+            input: "/".into(),
+            cursor: 1,
+            completions: commands::complete("/", &[], &Default::default()),
+            completion_idx: 4,
+            ..Default::default()
+        };
+        for width in [70, 100, 130] {
+            let screen = render(width, 30, &app, &ui);
+            assert!(screen.contains(commands::describe("/search")), "{screen}");
+            assert!(screen.contains(commands::describe("/review")));
+            assert!(!screen.contains(commands::describe("/approve")));
+        }
     }
 
     /// `VDASH_PRINT_SCREENS=1 cargo test print_screens -- --nocapture` prints the
