@@ -157,6 +157,7 @@ pub fn scrub_env(cmd: &mut Command, ctx: &Ctx) {
         "CLAUDE_PID",
         "CLAUDE_EFFORT",
         "ANTHROPIC_BASE_URL",
+        "OPENAI_BASE_URL",
     ];
     let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"];
     for (k, _) in std::env::vars_os() {

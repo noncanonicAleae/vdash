@@ -169,6 +169,16 @@ pub fn stale(cache: &Cache, now: u64) -> bool {
     gemini_stale(cache, now) || codex_stale(cache, now)
 }
 
+/// Whether any CLI-listed catalog relevant to `cfg` (used by a role, or previously fetched)
+/// is due for a refresh. Avoids re-running `agy models` / `codex debug models` on every
+/// launch when the other CLI is not installed.
+pub fn stale_for(cfg: &Config, cache: &Cache, now: u64) -> bool {
+    let uses = |b: BackendKind| cfg.roles.values().flatten().any(|e| e.backend == b);
+    let check_gemini = uses(BackendKind::Gemini) || !cache.gemini.is_empty();
+    let check_codex = uses(BackendKind::Codex) || !cache.codex.is_empty();
+    (check_gemini && gemini_stale(cache, now)) || (check_codex && codex_stale(cache, now))
+}
+
 pub fn catalog(cache: &Cache, now: u64) -> Catalog {
     let live = !cache.gemini.is_empty();
     let gemini: Vec<String> =
@@ -548,5 +558,23 @@ mod tests {
         assert!(w[0].starts_with("claude:fable (critic, worker) may not work: Fable 5.2 requires usage credits."), "{w:?}");
         assert!(w[0].ends_with("try `/model claude opus`"), "{w:?}");
         assert!(w[1].contains("gemini:gemini-4-argon-high (worker)") && w[1].ends_with("try `/model gemini gemini-4-neon-high`"), "{w:?}");
+    }
+
+    #[test]
+    fn stale_for_ignores_unused_unfetched_backends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let host = tmp.path().join("host");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
+        let camp = tmp.path().join("camp");
+        crate::paths::init_campaign(&camp, &host, None, &[BackendKind::Claude, BackendKind::Gemini]).unwrap();
+        let cfg = crate::config::load(&camp).unwrap();
+        let now = 10_000;
+        let fresh_gemini = Cache { gemini: vec!["gemini-4-neon-high".into()], gemini_fetched: Some(now), ..Default::default() };
+        // Codex is not used by any role and was never fetched: do not refresh on every launch.
+        assert!(!stale_for(&cfg, &fresh_gemini, now));
+        // If Codex was previously fetched, respect its 24h TTL.
+        let old_codex = Cache { codex: vec!["gpt-6-luna".into()], codex_fetched: Some(1), ..fresh_gemini.clone() };
+        assert!(stale_for(&cfg, &old_codex, now + GEMINI_TTL.as_secs()));
     }
 }

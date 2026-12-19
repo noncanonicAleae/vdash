@@ -107,22 +107,27 @@ pub fn strict_schema(schema: &Value) -> Option<Value> {
     }
 }
 
-pub fn login_status(command: &[String]) -> (bool, String) {
-    let mut cmd = Command::new(&command[0]);
-    cmd.args(&command[1..])
-        .args(["login", "status"])
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("CODEX_API_KEY");
+/// `codex login status`. With `subscription` (the default, `use_subscription = true`)
+/// only a ChatGPT login counts, since agents run with API keys stripped; otherwise any
+/// login (an API key too) does.
+pub fn login_status(command: &[String], subscription: bool) -> (bool, String) {
+    let Some((prog, pre)) = command.split_first() else {
+        return (false, "codex: no command configured".into());
+    };
+    let mut cmd = Command::new(prog);
+    cmd.args(pre).args(["login", "status"]);
+    if subscription {
+        cmd.env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY");
+    }
     match proc::run(&mut cmd, None, Duration::from_secs(6)) {
         Ok(out) => {
-            let status = format!("{}{}", out.stdout_lossy(), out.stderr_lossy());
-            if out.status == Some(0) && status.to_lowercase().contains("logged in using chatgpt") {
-                (true, "codex: signed in with ChatGPT".into())
-            } else {
-                (
-                    false,
-                    "codex: ChatGPT login required (vdash login codex)".into(),
-                )
+            let status = format!("{}{}", out.stdout_lossy(), out.stderr_lossy()).to_lowercase();
+            let chatgpt = status.contains("logged in using chatgpt");
+            match (out.status == Some(0), chatgpt, subscription) {
+                (true, true, _) => (true, "codex: signed in with ChatGPT".into()),
+                (true, false, false) if status.contains("logged in") && !status.contains("not logged in") => (true, "codex: signed in".into()),
+                (_, _, true) => (false, "codex: ChatGPT login required (vdash login codex)".into()),
+                _ => (false, "codex: not logged in (vdash login codex)".into()),
             }
         }
         Err(e) => (false, format!("codex: {}", e.message)),
@@ -149,6 +154,18 @@ fn classify(message: &str, from_codex: bool) -> Failure {
     } else {
         Failure::Crash
     }
+}
+
+fn strip_code_fence(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(rest) = t.strip_prefix("```") {
+        if let Some((_, body)) = rest.split_once('\n') {
+            if let Some(inner) = body.trim_end().strip_suffix("```") {
+                return inner.trim();
+            }
+        }
+    }
+    t
 }
 
 fn parse(stdout: &str, stderr: &str, success: bool) -> AgentResult {
@@ -186,7 +203,7 @@ fn parse(stdout: &str, stderr: &str, success: bool) -> AgentResult {
         }
     }
     if success && completed {
-        r.structured = serde_json::from_str::<Value>(r.text.trim())
+        r.structured = serde_json::from_str::<Value>(strip_code_fence(&r.text))
             .ok()
             .filter(Value::is_object);
     } else {
@@ -359,6 +376,23 @@ mod tests {
     }
 
     #[test]
+    fn login_status_requires_chatgpt_only_in_subscription_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("codex.sh");
+        std::fs::write(&script, "echo 'Logged in using an API key - sk-...'\n").unwrap();
+        let cmd = vec!["sh".to_string(), script.display().to_string()];
+        assert_eq!(login_status(&cmd, true), (false, "codex: ChatGPT login required (vdash login codex)".into()));
+        assert_eq!(login_status(&cmd, false), (true, "codex: signed in".into()));
+        std::fs::write(&script, "echo 'Logged in using ChatGPT'\n").unwrap();
+        assert!(login_status(&cmd, true).0);
+        std::fs::write(&script, "echo 'Not logged in'\n").unwrap();
+        assert!(!login_status(&cmd, false).0);
+        std::fs::write(&script, "echo 'Not logged in'; exit 1\n").unwrap();
+        assert_eq!(login_status(&cmd, false).1, "codex: not logged in (vdash login codex)");
+        assert!(!login_status(&[], true).0);
+    }
+
+    #[test]
     fn strict_schemas_for_every_reply_that_has_one() {
         use crate::schemas::Reply;
         let strict: Vec<&str> = Reply::ALL.iter().filter(|r| strict_schema(r.schema()).is_some()).map(|r| r.name()).collect();
@@ -407,5 +441,9 @@ mod tests {
             .failure,
             Some(Failure::Quota)
         );
+        // Fenced JSON (possible when a schema has no strict form, e.g. LeadSummary) still parses.
+        let fenced = r#"{"type":"item.completed","item":{"type":"agent_message","text":"```json\n{\"answer\":9}\n```"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}"#;
+        assert_eq!(parse(fenced, "", true).structured.unwrap()["answer"], 9);
     }
 }

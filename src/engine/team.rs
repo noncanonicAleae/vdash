@@ -572,19 +572,23 @@ pub fn verify_claim(ctx: &Ctx, file: &str, names: &[String], defs: &[(String, St
         check_decls(ctx, file, &all)?;
         return Ok(());
     }
-    // Witnesses: one `closure` run gives kind and axioms for every name as well as
+    // Witnesses: one `witness` run gives kind and axioms for every name as well as
     // the witnesses' closures, instead of an `axioms` run followed by a `closure` run.
     let (module, _) = build_checked(ctx, file, true)?;
-    let (fps, aliases) = fingerprint::witness_closure(ctx, &module, &all).map_err(|e| e.message)?;
+    let (fps, aliases) = fingerprint::witness_closure(ctx, &module, names, defs).map_err(|e| e.message)?;
     let resolve = |name: &String| aliases.get(name).cloned().unwrap_or_else(|| name.clone());
     // Public claims must match exactly. Only the definition/witness pairs
     // may refer to a module-local private declaration by its source name.
-    let mut required = names.to_vec();
-    required.extend(defs.iter().map(|(_, witness)| resolve(witness)));
     let info = fps.iter().map(|(n, f)| (n.clone(), fingerprint::DeclInfo {
         exists: true, kind: f.kind.clone(), axioms: f.axioms.clone(), statement: None,
     })).collect();
-    decls_are_theorems(file, &required, &info)?;
+    decls_are_theorems(file, names, &info)?;
+    for (_, w) in defs {
+        let resolved = resolve(w);
+        if let Err(e) = decls_are_theorems(file, std::slice::from_ref(&resolved), &info) {
+            return Err(e.replace(&resolved, w));
+        }
+    }
     for (d, w) in defs {
         let witness = &fps[&resolve(w)];
         if witness.module != module || !witness.closure.get(&resolve(d)).is_some_and(|entry| entry.module == module) {

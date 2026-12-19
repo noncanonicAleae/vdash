@@ -47,6 +47,18 @@ impl Ledger {
     fn reserved(&self) -> u64 {
         self.pending.values().copied().fold(0, u64::saturating_add)
     }
+
+    /// Move holds left by dead processes into `estimated`.
+    fn prune_dead(&mut self) {
+        self.pending.retain(|key, amount| {
+            if holder_alive(key) {
+                true
+            } else {
+                self.estimated = self.estimated.saturating_add(*amount);
+                false
+            }
+        });
+    }
 }
 
 /// Start time of a process in clock ticks since boot (field 22 of /proc/<pid>/stat).
@@ -91,14 +103,7 @@ fn update<T>(state_dir: &Path, change: impl FnOnce(&mut Ledger) -> Result<T>) ->
     let previous = Ledger::read(state_dir)?;
     let mut ledger = previous.clone();
     // A killed engine cannot settle its calls. Keep their estimated charges.
-    ledger.pending.retain(|key, amount| {
-        if holder_alive(key) {
-            true
-        } else {
-            ledger.estimated = ledger.estimated.saturating_add(*amount);
-            false
-        }
-    });
+    ledger.prune_dead();
     let result = change(&mut ledger);
     if ledger != previous {
         jsonio::write_atomic(state_dir.join("tokens.json"), &ledger)?;
@@ -190,7 +195,8 @@ pub(crate) fn summary(ctx: &Ctx) -> Result<Option<String>> {
     let Some(limit) = ctx.cfg.budget.max_tokens else {
         return Ok(None);
     };
-    let ledger = Ledger::read(&ctx.state_dir)?;
+    let mut ledger = Ledger::read(&ctx.state_dir)?;
+    ledger.prune_dead();
     let count_cached = ctx.cfg.budget.count_cached_input;
     let used = ledger.used(count_cached);
     let reserved = ledger.reserved();
@@ -207,4 +213,32 @@ pub(crate) fn summary(ctx: &Ctx) -> Result<Option<String>> {
          budget: {used}/{limit} charged ({} estimated), {reserved} reserved, {remaining} remaining, cached input {policy}",
         ledger.reported, u.input_tokens, u.cached_input_tokens, u.output_tokens, ledger.estimated
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_folds_dead_process_holds_into_estimated() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let host = tmp.path().join("host");
+        fs::create_dir_all(&host).unwrap();
+        fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
+        let camp = tmp.path().join("camp");
+        crate::paths::init_campaign(&camp, &host, None, &[crate::config::BackendKind::Claude]).unwrap();
+        let mut ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
+        ctx.cfg.budget.max_tokens = Some(100);
+        fs::create_dir_all(&ctx.state_dir).unwrap();
+        let dead = Ledger {
+            pending: BTreeMap::from([
+                ("4000000000".into(), 12),
+                (format!("{}@1", std::process::id()), 8),
+            ]),
+            ..Default::default()
+        };
+        jsonio::write_atomic(ctx.state_dir.join("tokens.json"), &dead).unwrap();
+        let text = summary(&ctx).unwrap().unwrap();
+        assert!(text.contains("20/100 charged (20 estimated), 0 reserved, 80 remaining"), "{text}");
+    }
 }

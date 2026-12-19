@@ -401,7 +401,9 @@ pub fn find_campaign(
     let mut cur: &Path = cwd;
     loop {
         if cur.join("campaign.toml").is_file() {
-            return Ok(Campaign::new(cur));
+            // Same canonical form as -C and VDASH_CAMPAIGN, however the campaign was found.
+            let root = fs::canonicalize(cur).map_err(|e| VdashError::io_path(cur, e))?;
+            return Ok(Campaign::new(root));
         }
         match cur.parent() {
             Some(parent) => cur = parent,
@@ -773,7 +775,7 @@ pub fn doctor(cfg: &Config) -> (String, bool) {
         match proc::run(&mut vcmd, None, timeout) {
             Ok(out) if !out.timed_out && out.status == Some(0) => match kind {
                 BackendKind::Codex => {
-                    let (ok, message) = crate::backend::codex::login_status(&bcfg.command);
+                    let (ok, message) = crate::backend::codex::login_status(&bcfg.command, cfg.use_subscription);
                     all_ok &= ok;
                     lines.push(message);
                 }
@@ -970,9 +972,12 @@ mod tests {
     #[test]
     fn find_campaign_lookup_rules() {
         let tmp = TempDir::new().unwrap();
-        let c1 = tmp.path().join("c1");
-        let c2 = tmp.path().join("c2");
-        let c3 = tmp.path().join("c3");
+        // Roots come back canonical; compare against the canonical temp dir (it may be
+        // reached through a symlink).
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let c1 = base.join("c1");
+        let c2 = base.join("c2");
+        let c3 = base.join("c3");
         let sub = c3.join("lean/Apc/Spec");
         fs::create_dir_all(&c1).unwrap();
         fs::create_dir_all(&c2).unwrap();
@@ -996,8 +1001,14 @@ mod tests {
         let found = find_campaign(None, None, &sub).unwrap();
         assert_eq!(found.root, c3);
 
+        // 3b. A symlinked path to the campaign gives the same root every way.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&c3, &link).unwrap();
+        assert_eq!(find_campaign(None, None, &link.join("lean")).unwrap().root, c3);
+        assert_eq!(find_campaign(Some(&link), None, &base).unwrap().root, c3);
+
         // 4. Outside any campaign -> code 2
-        let outside = tmp.path().join("outside");
+        let outside = base.join("outside");
         fs::create_dir_all(&outside).unwrap();
         let err = find_campaign(None, None, &outside).unwrap_err();
         assert_eq!(err.code, 2);

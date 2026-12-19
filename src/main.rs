@@ -346,7 +346,7 @@ fn run(cli: Cli) -> Result<()> {
             if detach {
                 return detach_engine(&ctx, rounds, single);
             }
-            if vdash::models::stale(&vdash::models::load(&ctx.models_cache), vdash::models::now_unix()) {
+            if vdash::models::stale_for(&ctx.cfg, &vdash::models::load(&ctx.models_cache), vdash::models::now_unix()) {
                 // Best effort: the engine warns about configured models from this list.
                 let _ = vdash::models::refresh(&ctx, false);
             }

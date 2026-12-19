@@ -1963,3 +1963,14 @@ Gemini owns M8-03..M8-06.
   account." (free). Tests: `engine::tests::git_enforce_sees_edits_an_agent_committed`,
   `codex::tests::strict_schemas_for_every_reply_that_has_one`, extended codex parse and
   thread-counter tests.
+
+- 2026-12-19 (Claude) · Follow-ups batch 4. The round guard record (hashes of
+  engine-written files, `base_commit`) moved from `state.json` `round_data` to
+  `<state>/round-guard.json`, outside the campaign, so an agent cannot vouch for its
+  own edit; `initial_round_data` starts it. `skills/worker.md`: a new definition and
+  its witness go in the worker's own file. `scrub_env` strips `OPENAI_BASE_URL`;
+  `codex::login_status` takes `subscription` (any login counts without it).
+  `find_campaign` canonicalizes walk-up roots too. Tests: extended
+  `engine::tests::git_enforce_sees_edits_an_agent_committed`,
+  `codex::tests::login_status_requires_chatgpt_only_in_subscription_mode`,
+  `paths::tests::find_campaign_lookup_rules` (symlinked path).

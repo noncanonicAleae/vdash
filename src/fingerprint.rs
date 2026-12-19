@@ -283,15 +283,20 @@ pub fn closure(
     Ok(hash_fingerprints(fps))
 }
 
-/// Resolve private witness names only within the module being checked.
-/// Gate and public declaration lookups continue to use exact kernel names.
+/// Resolve private witness/definition names only within `module`, keeping public
+/// `names` exact. Gate and public declaration lookups continue to use exact kernel names.
 pub(crate) fn witness_closure(
     ctx: &Ctx,
     module: &str,
     names: &[String],
+    defs: &[(String, String)],
 ) -> Result<(Fingerprints, BTreeMap<String, String>)> {
     let mut args = vec![module.to_owned()];
     args.extend_from_slice(names);
+    args.push("--".to_owned());
+    args.extend(defs.iter().map(|(_, w)| w.clone()));
+    args.push("--".to_owned());
+    args.extend(defs.iter().map(|(d, _)| d.clone()));
     let raw = run_driver(ctx, &ctx.campaign.lean_dir(), &ctx.campaign.build_work_dir(), module, "witness", &args)?;
     serde_json::from_str(&raw).map_err(|e| VdashError::new(1, format!("invalid witness fingerprints: {e}")))
 }

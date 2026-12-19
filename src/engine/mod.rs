@@ -266,6 +266,41 @@ pub fn record_verdict(ctx: &Ctx, round: u32, v: &gate::Verdict) -> Result<()> {
     Ok(())
 }
 
+/// The round's guard record: hashes of campaign files the engine wrote this round
+/// and the engine's last commit. It lives in the campaign's private state directory,
+/// not in `state.json`, because agents can write anywhere in the campaign and could
+/// otherwise vouch for their own edits.
+fn guard_path(ctx: &Ctx) -> std::path::PathBuf {
+    ctx.state_dir.join("round-guard.json")
+}
+
+static GUARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn update_guard(ctx: &Ctx, change: impl FnOnce(&mut Value)) {
+    let _held = GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = guard_path(ctx);
+    let mut g: Value = crate::jsonio::read_json(&path).unwrap_or_else(|_| json!({}));
+    if !g.is_object() {
+        g = json!({});
+    }
+    change(&mut g);
+    let _ = std::fs::create_dir_all(&ctx.state_dir);
+    let _ = crate::jsonio::write_atomic(&path, &g);
+}
+
+/// Start a round's guard record: the config as it stands before dispatch (never
+/// re-read from a possibly agent-modified file on resume) and the current commit.
+fn start_round_guard(ctx: &Ctx) -> Result<()> {
+    let path = ctx.campaign.root.join("campaign.toml");
+    let bytes = std::fs::read(&path).map_err(|e| VdashError::io_path(&path, e))?;
+    let mut g = json!({"engine_files": {"campaign.toml": util::sha256_hex(&bytes)}});
+    if let Ok(head) = util::git(&ctx.campaign, &["rev-parse", "HEAD"]) {
+        g["base_commit"] = json!(head.trim());
+    }
+    update_guard(ctx, |old| *old = g);
+    Ok(())
+}
+
 /// After a resume there is no in-memory snapshot: restore disallowed changes from
 /// the last commit instead (the engine commits at the end of every round).
 /// Record the hash of an engine-written campaign file for this round (see `Engine::own`).
@@ -274,30 +309,22 @@ pub fn record_engine_file(ctx: &Ctx, rel: &str) {
         return;
     };
     let h = util::sha256_hex(&bytes);
-    let _ = util::update_state(&ctx.campaign, |s| {
-        if !s.round_data.is_object() {
-            s.round_data = json!({});
+    update_guard(ctx, |g| {
+        if !g["engine_files"].is_object() {
+            g["engine_files"] = json!({});
         }
-        if !s.round_data["engine_files"].is_object() {
-            s.round_data["engine_files"] = json!({});
-        }
-        s.round_data["engine_files"][rel] = json!(h);
+        g["engine_files"][rel] = json!(h);
     });
 }
 
 /// Record the commit the engine just made (round start, integration, an accepted
 /// amendment). Any later commit in the round is an agent's: see `enforce_against_git`.
 pub fn record_base_commit(ctx: &Ctx, hash: &str) {
-    let _ = util::update_state(&ctx.campaign, |s| {
-        if !s.round_data.is_object() {
-            s.round_data = json!({});
-        }
-        s.round_data["base_commit"] = json!(hash);
-    });
+    update_guard(ctx, |g| g["base_commit"] = json!(hash));
 }
 
 pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<policy::Violation>> {
-    let round_data = util::load_state(&ctx.campaign).map(|s| s.round_data).unwrap_or_default();
+    let round_data: Value = crate::jsonio::read_json(guard_path(ctx)).unwrap_or_else(|_| json!({}));
     let engine_files = round_data["engine_files"].clone();
     let mut vs = Vec::new();
     // An agent may have committed its edits, so that `git status` against HEAD shows
@@ -353,15 +380,10 @@ pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<
     Ok(vs)
 }
 
-// Capture the config before dispatch, never from a potentially modified file on resume.
+/// A new round's `round_data`; also starts its guard record (see `start_round_guard`).
 fn initial_round_data(ctx: &Ctx, revise_plan: bool) -> Result<Value> {
-    let path = ctx.campaign.root.join("campaign.toml");
-    let bytes = std::fs::read(&path).map_err(|e| VdashError::io_path(&path, e))?;
-    let mut data = json!({"revise_plan": revise_plan, "engine_files": {"campaign.toml": util::sha256_hex(&bytes)}});
-    if let Ok(head) = util::git(&ctx.campaign, &["rev-parse", "HEAD"]) {
-        data["base_commit"] = json!(head.trim());
-    }
-    Ok(data)
+    start_round_guard(ctx)?;
+    Ok(json!({"revise_plan": revise_plan}))
 }
 
 fn all_accepted(s: &State) -> bool {
@@ -636,7 +658,8 @@ mod tests {
         let ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
         let base = util::commit_all(&ctx.campaign, "baseline").unwrap();
         let data = initial_round_data(&ctx, false).unwrap();
-        assert_eq!(data["base_commit"], base);
+        let guard: Value = crate::jsonio::read_json(guard_path(&ctx)).unwrap();
+        assert_eq!(guard["base_commit"], base);
         util::update_state(&ctx.campaign, |s| s.round_data = data).unwrap();
         let toml = std::fs::read_to_string(camp.join("campaign.toml")).unwrap();
         // An agent edits a trusted file, adds a stray one, and commits both, plus its
@@ -662,5 +685,12 @@ mod tests {
         let h = util::commit_all(&ctx.campaign, "vdash: integrate").unwrap();
         record_base_commit(&ctx, &h);
         assert!(enforce_against_git(&ctx, &allowed).unwrap().is_empty());
+        // Vouching for an edit through state.json no longer works: the guard record is
+        // outside the campaign.
+        std::fs::write(camp.join("campaign.toml"), "agent edit\n").unwrap();
+        let h = util::sha256_hex(b"agent edit\n");
+        util::update_state(&ctx.campaign, |s| s.round_data = json!({"engine_files": {"campaign.toml": h}})).unwrap();
+        let vs = enforce_against_git(&ctx, &allowed).unwrap();
+        assert_eq!(vs.iter().map(|v| v.path.as_str()).collect::<Vec<_>>(), vec!["campaign.toml"]);
     }
 }

@@ -343,7 +343,7 @@ fn role_table(ctx: &Ctx, app: &App) -> String {
 
 pub fn check_backend_login(bin: &str, kind: config::BackendKind) -> (bool, String) {
     match kind {
-        config::BackendKind::Codex => crate::backend::codex::login_status(&[bin.to_string()]),
+        config::BackendKind::Codex => crate::backend::codex::login_status(&[bin.to_string()], true),
         config::BackendKind::Claude => {
             let mut cmd = Command::new(bin);
             cmd.args(["auth", "status"]);
@@ -393,7 +393,7 @@ pub fn login_status(cfg: Option<&config::Config>) -> String {
         .map(String::as_str)
         .unwrap_or("agy");
     let command = codex_command(cfg);
-    let (_, codex_msg) = crate::backend::codex::login_status(&command);
+    let (_, codex_msg) = crate::backend::codex::login_status(&command, cfg.is_none_or(|c| c.use_subscription));
     let (_, c_msg) = check_backend_login(claude_bin, config::BackendKind::Claude);
     let (_, g_msg) = check_backend_login(gemini_bin, config::BackendKind::Gemini);
     format!(
@@ -972,7 +972,7 @@ pub fn run(ctx: Ctx) -> Result<()> {
     s.reload_state();
     s.ui.models = crate::models::current(&s.ctx.models_cache);
     let cache = crate::models::load(&s.ctx.models_cache);
-    if crate::models::stale(&cache, crate::models::now_unix()) {
+    if crate::models::stale_for(&s.ctx.cfg, &cache, crate::models::now_unix()) {
         // Warnings follow once the fresh list is in (`models_changed`).
         s.runner.vdash(AUTO_REFRESH, "models", vec!["model".into(), "refresh".into(), "--quiet".into()]);
     } else {

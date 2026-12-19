@@ -77,7 +77,8 @@ Return one JSON object with these keys:
   is used as a hypothesis, predicate or invariant (never list theorems here). Both
   are full Lean names (`{{package}}.…`), and the witness theorem's statement must mention
   the definition, for example `theorem {{package}}.Proof.Work.inv_holds : {{package}}.Proof.Work.Inv [1, 2]`.
-  The engine checks this. Empty list if none.
+  Put each definition and its witness in your own file: the engine rejects a witness
+  whose definition is in another file. Empty list if none.
 - `notes`: under 800 characters: what you did, what is left, what blocked you.
 - `amendment`: `null`, unless the goal is false because the spec is wrong; then an
   object with `file`, `old_text`, `new_text`, `justification`, `evidence_kind`
