@@ -162,7 +162,7 @@ Run `vdash` with no subcommand inside a campaign to open the terminal UI.
 | `/model <role\|all> <backend>,<backend>` | Share a role between backends, e.g. `/model worker gemini,claude`: each call goes to whichever has a free slot |
 | `/model <role\|all> <backend> <model>` | Three-argument shorthand, e.g. `/model worker claude opus` |
 | `/model <claude\|gemini\|codex> <model>` | Set the model for every role that uses that backend; a shared role keeps its other backend |
-| `/model default` | Restore the default split (Claude: planning, leads, integrator, critic, monitor; Gemini: reviewer, falsifier; workers on both). Also `vdash model default` |
+| `/model default` | Restore the default split (Claude: planning, leads, integrator, critic, monitor; Gemini: reviewer, falsifier; workers on Claude and Gemini). Also `vdash model default` |
 | `/search <query>` | Search local Mathlib/campaign `.lean` files and online Loogle documentation |
 | `/btw <question>` | Ask the read-only Monitor agent a side question while work continues |
 | `/spec [feedback]` | Draft the spec from `sources/BRIEF.md`, or revise it with feedback |
@@ -206,7 +206,7 @@ Agents edit Lean files in place, so by default you only see their summaries. Wit
 
 ## 7. Choosing Claude, Gemini & Codex Models
 
-Every agent role can be routed to either `claude`, `gemini`, or a list of both (`["claude:sonnet", "gemini:gemini-4-neon-high"]`).
+Every agent role can be routed to `claude`, `gemini`, `codex`, or a list of two or three of them (`["claude:sonnet", "gemini:gemini-4-neon-high", "codex:gpt-6-luna"]`).
 
 ### Model Catalog (with Tab Completion)
 The list follows what your subscriptions offer, so it keeps up as models are added
@@ -214,6 +214,9 @@ and retired. It is cached in `~/.cache/vdash/models.json` (or `$XDG_CACHE_HOME/v
 - **Gemini (`agy`)**: read from `agy models`: when the app opens or `vdash prove`
   starts and the cached list is more than a day old, and on `/model refresh`. The
   suffix is the reasoning level (`gemini-4-neon-high`). Until the first read, a
+  built-in list is shown.
+- **Codex (`codex`)**: read from `codex debug models` (the models Codex itself
+  offers to users) at the same times as the Gemini list. Until the first read, a
   built-in list is shown.
 - **Claude (`claude`)**: the Claude CLI cannot list models, so the catalog is the
   aliases `opus`, `sonnet`, `haiku`, `fable` (each always means the newest model of
@@ -243,7 +246,8 @@ Inside the interactive TUI:
 /model gemini gemini-4-hydrogen-high             # Switch all Gemini roles to gemini-4-hydrogen-high
 /model all claude:sonnet                         # Put every role on Claude Sonnet
 /model all gemini:gemini-4-neon-high            # Put every role on Gemini 4 Neon High
-/model worker gemini,claude:sonnet               # Workers on both subscriptions
+/model worker gemini,claude:sonnet               # Workers on Gemini and Claude
+/model worker claude,gemini,codex                # Workers on all three subscriptions
 ```
 
 From the command line (using `-C <DIR>` or from inside the campaign directory):
@@ -293,8 +297,12 @@ reserve_tokens = 50_000
 count_cached_input = true
 ```
 
-Set `count_cached_input = false` to exclude known cache reads from the budget.
-The default counts all tokens. Cache creation, output, unclassified totals from
+**Cache reads count by default, and they are most of the total.** On every turn an
+agent re-reads its whole conversation so far; the CLIs report those re-reads as cache
+reads. They are much cheaper than new text, but a single Claude worker call can
+re-read hundreds of thousands of tokens, so a `max_tokens = 1_000_000` budget may last
+only a few dozen calls. Set `count_cached_input = false` to budget only new input,
+cache creation and output. Cache creation, output, unclassified totals from
 older ledgers and estimates always count. Changing the setting recalculates the
 charge from the stored breakdown when Vdash restarts. Individual transcripts
 keep the inclusive `tokens` total and a `token_usage` breakdown across retries
@@ -304,12 +312,14 @@ Omitting `max_tokens` disables campaign metering. When enabled, every pooled att
 (including retries, repairs, reviews and monitor questions) reserves tokens before
 launch. The default reservation is 50,000. Calls wait if other reservations leave
 too little room. The final call can reserve the remaining balance. The backend’s
-reported input and output replace the estimate when the call finishes. Missing
-usage or an interrupted process leaves the reservation charged as an estimate.
+reported input and output replace the estimate when the call finishes. A call
+that fails before a model runs (the CLI could not start, is not logged in, refused
+for quota, or rejected the model) costs nothing. Other missing usage, or a process
+that was killed or crashed mid-call, leaves the reservation charged as an estimate.
 
 This limits new calls. A running CLI can exceed its reservation because it reports
-usage at the end of a turn. Once the total reaches the limit, further calls fail
-with exit code 4. Use `vdash status` or `/cost` to see fresh input, cache reads,
+usage at the end of a turn. Once the total reaches the limit, the engine pauses the
+round (exit code 4) without recording any agent as failed. Use `vdash status` or `/cost` to see fresh input, cache reads,
 output and unclassified usage. The remaining allowance accounts for estimates
 and current reservations. The ledger lives in `tokens.json` in the external campaign state
 directory and survives restarts. To continue, raise `max_tokens` and restart Vdash.

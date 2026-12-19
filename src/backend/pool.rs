@@ -272,17 +272,10 @@ impl Pool {
                 }
                 match best {
                     Some((_, e)) => {
-                        let Some(reservation) = super::budget::reserve(ctx)? else {
-                            if self.stopping() {
-                                return Err(crate::error::VdashError::new(130, "stopped while waiting for token budget"));
-                            }
-                            let _ = self.cv.wait_timeout(g, Duration::from_millis(250)).unwrap();
-                            continue;
-                        };
                         let h = g.health.get_mut(&e.backend).unwrap();
                         h.in_use += 1;
                         h.calls += 1;
-                        Some((e, reservation))
+                        Some(e)
                     }
                     None if self.stopping() => {
                         return Err(crate::error::VdashError::new(130, format!("stopped while waiting for a backend for role {role}")));
@@ -297,7 +290,35 @@ impl Pool {
                     }
                 }
             };
-            let Some((entry, reservation)) = picked else { continue };
+            let Some(entry) = picked else { continue };
+            // Reserve campaign tokens outside the pool lock: it takes a file lock shared
+            // with other vdash processes, and must not stall this engine's other threads.
+            let reservation = match super::budget::reserve(ctx) {
+                Ok(Some(r)) => r,
+                other => {
+                    let mut g = self.inner.lock().unwrap();
+                    let h = g.health.get_mut(&entry.backend).unwrap();
+                    h.in_use -= 1;
+                    h.calls -= 1;
+                    match other {
+                        Ok(None) if !self.stopping() => {
+                            // Another call holds the rest of the budget; retry once it settles.
+                            let _ = self.cv.wait_timeout(g, Duration::from_millis(250)).unwrap();
+                            continue;
+                        }
+                        Ok(_) => {
+                            drop(g);
+                            self.cv.notify_all();
+                            return Err(crate::error::VdashError::new(130, "stopped while waiting for token budget"));
+                        }
+                        Err(e) => {
+                            drop(g);
+                            self.cv.notify_all();
+                            return Err(e);
+                        }
+                    }
+                }
+            };
             on_pick(&entry);
             let backend = self.backends[&entry.backend].clone();
             let mut c = call.clone();
@@ -313,18 +334,19 @@ impl Pool {
             let result = backend.run(ctx, &c);
             ran += started.elapsed();
             let waited = t0.elapsed().saturating_sub(ran);
-            // Release and update health.
-            let mut g = self.inner.lock().unwrap();
-            let h = g.health.get_mut(&entry.backend).unwrap();
-            h.in_use -= 1;
             let attempt = result.token_usage.or_else(|| result.tokens.map(super::TokenUsage::total_only));
             if let Some(counts) = attempt {
                 usage.get_or_insert_with(super::TokenUsage::default).add(counts);
             }
+            // Settle outside the pool lock. A failed ledger write must not throw away
+            // a finished answer: keep the result and say so in the event log.
             if let Err(err) = reservation.finish(ctx, result.charge()) {
-                self.cv.notify_all();
-                return Err(err);
+                events::emit(ctx, round, "note", json!({"text": format!("token budget: this call's usage was not recorded ({})", err.message)}));
             }
+            // Release and update health.
+            let mut g = self.inner.lock().unwrap();
+            let h = g.health.get_mut(&entry.backend).unwrap();
+            h.in_use -= 1;
             let stopping = self.stopping();
             match &result.failure {
                 // A stop (or kill) is under way: report the failure, never retry it.
@@ -882,6 +904,47 @@ printf '%s\n' '{"type":"thread.started","thread_id":"abc"}' '{"type":"item.compl
         // Reported usage always wins, even on a failure.
         let reported = AgentResult { failure: Some(Failure::Quota), tokens: Some(7), ..Default::default() };
         assert_eq!(reported.charge(), Some(TokenUsage::total_only(7)));
+    }
+
+    #[test]
+    fn token_budget_holds_never_outlive_their_call() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 100\nreserve_tokens = 30\n");
+        // A reservation dropped unsettled (a panic mid-call) is charged as an estimate.
+        drop(super::super::budget::reserve(&ctx).unwrap().unwrap());
+        let text = crate::status::render(&ctx).unwrap();
+        assert!(text.contains("30/100 charged") && text.contains("0 reserved"), "{text}");
+        // Holds left by dead processes are released as estimates: a pid that no longer
+        // exists, and a live pid whose start time shows it was reused.
+        let ledger = ctx.state_dir.join("tokens.json");
+        let mut v: serde_json::Value = crate::jsonio::read_json(&ledger).unwrap();
+        v["pending"] = json!({"4000000000": 5, format!("{}@1", std::process::id()): 7});
+        crate::jsonio::write_atomic(&ledger, &v).unwrap();
+        let r = super::super::budget::reserve(&ctx).unwrap().unwrap();
+        let text = crate::status::render(&ctx).unwrap();
+        assert!(text.contains("42/100 charged") && text.contains("30 reserved"), "{text}");
+        r.finish(&ctx, Some(crate::backend::TokenUsage::total_only(1))).unwrap();
+        assert!(crate::status::render(&ctx).unwrap().contains("43/100 charged"));
+    }
+
+    #[test]
+    fn an_unwritable_budget_ledger_keeps_the_finished_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 1000\n");
+        let state = ctx.state_dir.clone();
+        let fake = Arc::new(FakeBackend::new(BackendKind::Claude));
+        // The disk "fills up" while the agent works.
+        fake.func(Role::Worker, move |_| {
+            std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+            json!({"ok": true})
+        });
+        let pool = Pool::new(&ctx, vec![fake.clone()]);
+        let served = pool.run(&ctx, 1, Role::Worker, &call(Role::Worker));
+        std::fs::set_permissions(&ctx.state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(served.unwrap().result.structured.unwrap()["ok"], true);
+        let notes = events::tail(&ctx.campaign.events_file(), 20).0;
+        assert!(notes.iter().any(|e| e.kind == "note" && e.str("text").contains("usage was not recorded")));
     }
 
     #[test]

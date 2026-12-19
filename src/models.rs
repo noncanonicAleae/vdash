@@ -1,6 +1,7 @@
 //! The model catalog (ROADMAP M8-08): which `backend:model` names `/model` offers.
 //!
-//! Gemini models come from `agy models` (fact A6), cached for a day. The Claude CLI
+//! Gemini models come from `agy models` (fact A6) and Codex models from
+//! `codex debug models` (its user-visible entries), each cached for a day. The Claude CLI
 //! cannot list models (C17), so its catalog is the built-in aliases and ids; the
 //! aliases always mean the newest model of their family. A model a CLI rejected
 //! (`Failure::ModelUnavailable`) is recorded here and left out for a week, or until
@@ -45,6 +46,10 @@ pub const GEMINI_FALLBACK: &[&str] = &[
     "gemini-3.8-flash-low",
 ];
 
+/// Used only until `codex debug models` has been read once (codex-cli 0.179.0,
+/// 2026-12-19: the entries with `"visibility": "list"`).
+pub const CODEX_FALLBACK: &[&str] = &["gpt-6-luna", "gpt-5.6-luna"];
+
 /// How long a fetched Gemini list is trusted before it is read again.
 pub const GEMINI_TTL: Duration = Duration::from_secs(24 * 3600);
 /// How long a rejected model stays out of the catalog without a new rejection.
@@ -66,6 +71,11 @@ pub struct Cache {
     /// When `gemini` was fetched (unix seconds).
     #[serde(default)]
     pub gemini_fetched: Option<u64>,
+    /// User-visible Codex model slugs from the last `codex debug models`, in its order.
+    #[serde(default)]
+    pub codex: Vec<String>,
+    #[serde(default)]
+    pub codex_fetched: Option<u64>,
     /// `backend:model` → why the CLI rejected it.
     #[serde(default)]
     pub rejected: BTreeMap<String, Rejected>,
@@ -76,10 +86,13 @@ pub struct Cache {
 pub struct Catalog {
     pub claude: Vec<String>,
     pub gemini: Vec<String>,
+    pub codex: Vec<String>,
     /// (`backend:model`, reason), for display.
     pub rejected: Vec<(String, String)>,
     /// True when the Gemini list came from `agy models`, not the built-in fallback.
     pub gemini_live: bool,
+    /// True when the Codex list came from `codex debug models`.
+    pub codex_live: bool,
 }
 
 impl Catalog {
@@ -87,6 +100,7 @@ impl Catalog {
         match backend {
             "claude" => &self.claude,
             "gemini" => &self.gemini,
+            "codex" => &self.codex,
             _ => &[],
         }
     }
@@ -145,6 +159,16 @@ pub fn gemini_stale(cache: &Cache, now: u64) -> bool {
     cache.gemini.is_empty() || cache.gemini_fetched.is_none_or(|t| now.saturating_sub(t) >= GEMINI_TTL.as_secs())
 }
 
+/// Whether the Codex list should be read again.
+pub fn codex_stale(cache: &Cache, now: u64) -> bool {
+    cache.codex.is_empty() || cache.codex_fetched.is_none_or(|t| now.saturating_sub(t) >= GEMINI_TTL.as_secs())
+}
+
+/// Whether either CLI-listed catalog is due for a refresh.
+pub fn stale(cache: &Cache, now: u64) -> bool {
+    gemini_stale(cache, now) || codex_stale(cache, now)
+}
+
 pub fn catalog(cache: &Cache, now: u64) -> Catalog {
     let live = !cache.gemini.is_empty();
     let gemini: Vec<String> =
@@ -153,6 +177,10 @@ pub fn catalog(cache: &Cache, now: u64) -> Catalog {
     Catalog {
         claude: keep(BackendKind::Claude, CLAUDE_MODELS.iter().map(|s| s.to_string()).collect()),
         gemini: keep(BackendKind::Gemini, gemini),
+        codex: keep(
+            BackendKind::Codex,
+            if cache.codex.is_empty() { CODEX_FALLBACK.iter().map(|s| s.to_string()).collect() } else { cache.codex.clone() },
+        ),
         rejected: cache
             .rejected
             .iter()
@@ -160,6 +188,7 @@ pub fn catalog(cache: &Cache, now: u64) -> Catalog {
             .map(|(k, r)| (k.clone(), r.reason.clone()))
             .collect(),
         gemini_live: live,
+        codex_live: !cache.codex.is_empty(),
     }
 }
 
@@ -198,8 +227,7 @@ const LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 pub fn suggest(cat: &Catalog, backend: BackendKind, model: &str) -> Option<String> {
     let list = cat.for_backend(&backend.to_string());
     match backend {
-        BackendKind::Codex => None,
-        BackendKind::Claude => list.iter().find(|m| m.as_str() != model).cloned(),
+        BackendKind::Claude | BackendKind::Codex => list.iter().find(|m| m.as_str() != model).cloned(),
         BackendKind::Gemini => {
             let level = model.rsplit('-').next().filter(|l| LEVELS.contains(l));
             let common = |m: &str| model.chars().zip(m.chars()).take_while(|(a, b)| a == b).count();
@@ -283,6 +311,42 @@ pub fn refresh_gemini(ctx: &Ctx, cache: &mut Cache) -> Result<usize> {
     Ok(n)
 }
 
+/// The user-visible model slugs in `codex debug models` JSON, by its priority.
+pub fn parse_codex_models(out: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(out) else { return Vec::new() };
+    let mut listed: Vec<(i64, String)> = v["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["visibility"] == "list")
+        .filter_map(|m| Some((m["priority"].as_i64().unwrap_or(i64::MAX), m["slug"].as_str()?.to_string())))
+        .collect();
+    listed.sort();
+    listed.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Read `codex debug models` into the cache. Returns how many models it listed.
+pub fn refresh_codex(ctx: &Ctx, cache: &mut Cache) -> Result<usize> {
+    let (prog, pre) = command_for(ctx, BackendKind::Codex, "codex");
+    let mut cmd = Command::new(&prog);
+    cmd.args(&pre).args(["debug", "models"]);
+    crate::backend::scrub_env(&mut cmd, ctx);
+    let out = crate::proc::run(&mut cmd, None, Duration::from_secs(60))?;
+    let list = parse_codex_models(&out.stdout_lossy());
+    if out.timed_out || list.is_empty() {
+        let err = out.stderr_lossy();
+        return Err(VdashError::new(
+            1,
+            format!("`{prog} debug models` listed no models{}", if err.trim().is_empty() { String::new() } else { format!(": {}", crate::util::clip(err.trim(), 200, false)) }),
+        ));
+    }
+    cache.rejected.retain(|k, _| !k.strip_prefix("codex:").is_some_and(|m| list.iter().any(|x| x == m)));
+    let n = list.len();
+    cache.codex = list;
+    cache.codex_fetched = Some(now_unix());
+    Ok(n)
+}
+
 /// One `claude -p` call on `model`. A model the account cannot use is rejected
 /// before any inference, so this is free while the model stays unavailable (C17).
 pub fn probe_claude(ctx: &Ctx, model: &str) -> Option<Failure> {
@@ -324,6 +388,13 @@ pub fn refresh(ctx: &Ctx, probe: bool) -> Result<Vec<String>> {
             Err(e) => lines.push(format!("gemini: {} (keeping the previous list)", e.message)),
         }
     }
+    // Codex is optional: a failure is only worth reporting when a role uses it.
+    let uses_codex = ctx.cfg.roles.values().flatten().any(|e| e.backend == BackendKind::Codex);
+    match refresh_codex(ctx, &mut cache) {
+        Ok(n) => lines.push(format!("codex: {n} models from `codex debug models`")),
+        Err(e) if uses_codex => lines.push(format!("codex: {} (keeping the previous list)", e.message)),
+        Err(_) => {}
+    }
     if probe {
         let now = now_unix();
         let claude: Vec<String> = cache
@@ -361,7 +432,11 @@ pub fn catalog_text(cat: &Catalog) -> String {
         cat.gemini.join(", "),
         if cat.gemini_live { "" } else { "  (built-in list; `/model refresh` reads `agy models`)" }
     ));
-    s.push_str("  codex    CLI default, or specify codex:<model>\n");
+    s.push_str(&format!(
+        "  codex    {}{}\n",
+        cat.codex.join(", "),
+        if cat.codex_live { "" } else { "  (built-in list; `/model refresh` reads `codex debug models`)" }
+    ));
     for (k, why) in &cat.rejected {
         s.push_str(&format!("  unavailable: {k} ({why})\n"));
     }
@@ -405,6 +480,22 @@ mod tests {
         assert_eq!(cat.rejected, vec![("claude:fable".to_string(), "requires usage credits".to_string())]);
         assert!(!gemini_stale(&c, now));
         assert!(gemini_stale(&c, now + GEMINI_TTL.as_secs()));
+    }
+
+    #[test]
+    fn parses_codex_models_keeping_only_listed_slugs_by_priority() {
+        let out = r#"{"models":[{"slug":"hidden","visibility":"hide","priority":1},{"slug":"b","visibility":"list","priority":4},{"slug":"a","visibility":"list","priority":2}]}"#;
+        assert_eq!(parse_codex_models(out), vec!["a", "b"]);
+        assert!(parse_codex_models("not json").is_empty());
+        let mut c = Cache::default();
+        assert_eq!(catalog(&c, 1).codex, CODEX_FALLBACK);
+        assert!(codex_stale(&c, 1));
+        c.codex = parse_codex_models(out);
+        c.codex_fetched = Some(1);
+        let cat = catalog(&c, 1);
+        assert!(cat.codex_live && !codex_stale(&c, 1));
+        assert_eq!(cat.for_backend("codex"), ["a", "b"]);
+        assert_eq!(suggest(&cat, BackendKind::Codex, "a").as_deref(), Some("b"));
     }
 
     #[test]

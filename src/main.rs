@@ -135,7 +135,7 @@ enum Commands {
     /// Show or change which backend and model serves each role
     Model {
         /// Optional `default` (restore the built-in Claude/Gemini split),
-        /// `refresh [--quiet]` (reread `agy models`, recheck rejected models) or
+        /// `refresh [--quiet]` (reread `agy models` and `codex debug models`, recheck rejected models) or
         /// `<role|all|claude|gemini|codex> <backend[:model]|model>`
         #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
@@ -346,9 +346,7 @@ fn run(cli: Cli) -> Result<()> {
             if detach {
                 return detach_engine(&ctx, rounds, single);
             }
-            if ctx.cfg.backends.contains_key(&config::BackendKind::Gemini)
-                && vdash::models::gemini_stale(&vdash::models::load(&ctx.models_cache), vdash::models::now_unix())
-            {
+            if vdash::models::stale(&vdash::models::load(&ctx.models_cache), vdash::models::now_unix()) {
                 // Best effort: the engine warns about configured models from this list.
                 let _ = vdash::models::refresh(&ctx, false);
             }

@@ -337,7 +337,7 @@ fn role_table(ctx: &Ctx, app: &App) -> String {
     }
     s.push('\n');
     s.push_str(&crate::models::catalog_text(&crate::models::current(&ctx.models_cache)));
-    s.push_str("\nChange with:\n  /model <role|all> <backend>[:<model>]   (e.g. /model worker gemini:gemini-4-neon-high)\n  /model <role> gemini,claude             (share a role between both backends)\n  /model <claude|gemini|codex> <model>          (sets the model for all roles on that backend)\n  /model refresh                          (reread `agy models`, recheck rejected models)");
+    s.push_str("\nChange with:\n  /model <role|all> <backend>[:<model>]   (e.g. /model worker gemini:gemini-4-neon-high)\n  /model <role> claude,gemini,codex       (share a role between two or three backends)\n  /model <claude|gemini|codex> <model>    (sets the model for all roles on that backend)\n  /model refresh                          (reread `agy models` and `codex debug models`, recheck rejected models)");
     s
 }
 
@@ -972,7 +972,7 @@ pub fn run(ctx: Ctx) -> Result<()> {
     s.reload_state();
     s.ui.models = crate::models::current(&s.ctx.models_cache);
     let cache = crate::models::load(&s.ctx.models_cache);
-    if s.ctx.cfg.backends.contains_key(&config::BackendKind::Gemini) && crate::models::gemini_stale(&cache, crate::models::now_unix()) {
+    if crate::models::stale(&cache, crate::models::now_unix()) {
         // Warnings follow once the fresh list is in (`models_changed`).
         s.runner.vdash(AUTO_REFRESH, "models", vec!["model".into(), "refresh".into(), "--quiet".into()]);
     } else {

@@ -1934,3 +1934,16 @@ Gemini owns M8-03..M8-06.
   (`paths::init_roles`). Tests: `pool::tests::calls_that_fail_before_a_model_runs_cost_no_budget`,
   `engine::used_up_token_budget_pauses_the_round_without_failing_workers`,
   `paths::tests::init_gives_a_missing_backends_roles_to_an_installed_one`.
+
+- 2026-12-19 (Claude) · Follow-ups batch 2. Budget: `Reservation` settles on `Drop`
+  (as an estimate) so a hold never outlives its call; pending holds are keyed
+  `pid@start` so a reused pid does not keep a dead process's hold (bare-pid keys from
+  older ledgers still read); reserve and settle run outside the pool lock; a failed
+  ledger write keeps the finished result and emits a `note`. `count_cached_input`
+  stays `true` by default (user decision); the README explains the effect. Models:
+  Codex catalog from `codex debug models` (entries with `"visibility": "list"`, fact
+  checked on codex-cli 0.179.0; `CODEX_FALLBACK` until first read), refreshed with
+  the Gemini list (`models::stale`); `/model` help and completion name two or three
+  backends and skip ones already listed. Tests: `pool::tests::token_budget_holds_never_outlive_their_call`,
+  `pool::tests::an_unwritable_budget_ledger_keeps_the_finished_answer`,
+  `models::tests::parses_codex_models_keeping_only_listed_slugs_by_priority`, completion tests.

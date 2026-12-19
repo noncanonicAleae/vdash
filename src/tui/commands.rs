@@ -14,7 +14,7 @@ pub enum Cmd {
     Model(Option<(String, String)>),
     /// `/model default`: restore the built-in Claude/Gemini split for every role.
     ModelDefault,
-    /// `/model refresh`: reread `agy models` and recheck rejected models.
+    /// `/model refresh`: reread `agy models` and `codex debug models`, and recheck rejected models.
     ModelRefresh,
     Login(Option<String>),
     Search(String),
@@ -294,10 +294,12 @@ pub fn complete(line: &str, agents: &[String], models: &crate::models::Catalog) 
                     .map(|m| format!("/model {role} {head}{b}:{m}"))
                     .collect()
             } else {
-                let mut out: Vec<String> = BACKENDS.iter().filter(|b| b.starts_with(be)).map(|b| format!("/model {role} {head}{b}")).collect();
-                // A role (not a backend name) can be shared by both backends.
+                // Only backends not already in the list.
+                let listed = |b: &&&str| head.split(',').any(|h| h.split(':').next() == Some(**b));
+                let mut out: Vec<String> = BACKENDS.iter().filter(|b| b.starts_with(be) && !listed(b)).map(|b| format!("/model {role} {head}{b}")).collect();
+                // A role (not a backend name) can be shared by two or three backends.
                 if head.is_empty() && !BACKENDS.contains(role) {
-                    out.extend(["claude,gemini", "gemini,claude"].iter().filter(|l| l.starts_with(be)).map(|l| format!("/model {role} {l}")));
+                    out.extend(["claude,gemini", "gemini,claude", "claude,gemini,codex"].iter().filter(|l| l.starts_with(be)).map(|l| format!("/model {role} {l}")));
                 }
                 out
             }
@@ -400,6 +402,9 @@ mod tests {
         assert_eq!(complete("/model worker claude:o", &[], &cat), vec!["/model worker claude:opus"]);
         assert_eq!(complete("/model worker gemini gemini-3.8-flash-h", &[], &cat), vec!["/model worker gemini gemini-3.8-flash-high"]);
         assert_eq!(complete("/login c", &[], &cat), vec!["/login claude", "/login codex"]);
+        assert_eq!(complete("/model codex gpt-6", &[], &cat), vec!["/model codex gpt-6-luna"]);
+        assert_eq!(complete("/model worker codex:gpt-5", &[], &cat), vec!["/model worker codex:gpt-5.6-luna"]);
+        assert_eq!(complete("/model worker claude,gemini,", &[], &cat), vec!["/model worker claude,gemini,codex"]);
         assert_eq!(complete("/logs w", &["worker-1".into(), "critic-2".into()], &cat), vec!["/logs worker-1"]);
         assert!(complete("plain", &[], &cat).is_empty());
         assert_eq!(complete("/model r", &[], &cat), vec!["/model refresh", "/model reviewer"]);
