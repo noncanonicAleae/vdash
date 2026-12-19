@@ -247,6 +247,13 @@ def findChallengeTargets (env : Environment) (pkg : String) : Array Name := Id.r
           | _ => pure ()
   return out
 
+def splitDash : List String → List String × List String
+  | [] => ([], [])
+  | "--" :: rest => ([], rest)
+  | x :: rest =>
+    let (a, b) := splitDash rest
+    (x :: a, b)
+
 def main (pkg : String) (mode : String) (names : List String) : MetaM Unit := do
   let env ← getEnv
   let pkgPrefix := pkg ++ "."
@@ -261,22 +268,38 @@ def main (pkg : String) (mode : String) (names : List String) : MetaM Unit := do
     let j := Json.mkObj pairs.toList
     IO.println s!"APCFP {j.compress}"
   else if mode == "witness" then
-    -- Only this worker module can supply private names. Keep the actual
-    -- kernel names in fingerprints and closure entries, including private ones.
+    -- Only this worker module can supply private names, and only for the
+    -- requested definition/witness pairs (not public claims, and not unrelated
+    -- private declarations in the module).
     let root := (names.headD "").toName
+    let (pubNames, afterPub) := splitDash (names.drop 1)
+    let (witNames, defNames) := splitDash afterPub
+    let mut wanted : Std.HashSet Name := {}
+    for s in witNames ++ defNames do
+      wanted := wanted.insert s.toName
     let mut aliases : Std.HashMap Name Name := {}
     for i in [:env.header.moduleNames.size] do
       if env.header.moduleNames[i]! == root then
         for ci in env.header.moduleData[i]!.constants do
           if let some user := privateToUserName? ci.name then
-            if aliases.contains user then
-              throwError s!"ambiguous private name {user}"
-            aliases := aliases.insert user ci.name
+            if wanted.contains user then
+              if aliases.contains user then
+                throwError s!"ambiguous private name {user}"
+              aliases := aliases.insert user ci.name
     let mut pairs : Array (String × Json) := #[]
     let mut memo : ConstMemo := {}
-    for s in names.drop 1 do
+    let mut seen : Std.HashSet Name := {}
+    for s in pubNames do
+      let n := s.toName
+      if !seen.contains n && (env.find? n).isSome then
+        seen := seen.insert n
+        let (p, memo') ← fingerprintOneMemo env pkgPrefix n memo
+        memo := memo'
+        pairs := pairs.push p
+    for s in witNames do
       let n := aliases.getD s.toName s.toName
-      if (env.find? n).isSome then
+      if !seen.contains n && (env.find? n).isSome then
+        seen := seen.insert n
         let (p, memo') ← fingerprintOneMemo env pkgPrefix n memo
         memo := memo'
         pairs := pairs.push p
