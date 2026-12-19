@@ -70,7 +70,7 @@ theorem isort_fixes_sorted : ∀ (l : List Nat), Spec.Sorted l → Spec.isort l 
     unfold Spec.isort
     rw [ih]
     unfold Spec.insert
-    rw [if_pos hxy]
+    simp only [hxy, ↓reduceIte]
 
 theorem sorted_nonvacuous : ∃ l : List Nat, 2 ≤ l.length ∧ Spec.Sorted l := by
   refine ⟨[1, 2], ?_, ?_⟩
