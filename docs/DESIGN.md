@@ -330,7 +330,9 @@ One round:
    Verification also checks additional open planned lemmas reported by workers
    in their allowed files, including partial replies. Each requires a clean
    build, module-local theorem, standard axioms and a matching elaborated
-   signature. Successful checks update the individual goal status.
+   signature. The checker reconstructs local instance scope and expands Lean
+   registered matcher definitions when comparing types. Successful checks update
+   the individual goal status.
 6. Every `integrate_every` rounds, or on request: the `integrator` moves verified
    lemmas from `Proof/Work/**` to `Proof/Lib/**`, removes duplicates, generalises for
    reuse, refactors the slowest modules, keeps `Solution.lean` importing the library.

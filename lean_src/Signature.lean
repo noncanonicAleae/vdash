@@ -6,6 +6,16 @@ open Lean Meta Elab Frontend
 private def scopedName (ns id : Name) : Name :=
   if (`_root_).isPrefixOf id then id.replacePrefix `_root_ .anonymous else ns ++ id
 
+-- Re-elaboration allocates fresh names for the helpers behind a match.
+-- Expand only Lean's registered matcher definitions, preserving the actual
+-- branches, binder kinds and all other constants in the fingerprint.
+private def signatureDag (env : Environment) (ty : Expr) : Except String String :=
+  serExprDag <| ty.replace fun e => do
+    let .const name levels := e | none
+    guard (isMatcherCore env name)
+    let some (.defnInfo d) := env.find? name | none
+    return d.value.instantiateLevelParams d.levelParams levels
+
 -- Use the grammar for a declaration with a mandatory type and NO body.
 -- Only elaborate the binder and type nodes. Never dispatch the supplied
 -- text through the command elaborator.
@@ -35,7 +45,7 @@ private def expected (name : Name) (text : String) : Command.CommandElabM String
       let ty ← mkForallFVars vars ty (usedOnly := true)
       let ty ← instantiateMVars ty
       if ty.hasMVar || ty.hasSorry then throwError "incomplete type"
-      match serExprDag ty with
+      match signatureDag (← getEnv) ty with
       | .ok dag => return dag
       | .error msg => throwError msg
 
@@ -45,7 +55,7 @@ private def checkOne (name : Name) (text : String) : FrontendM String := do
     let ty ← runCommandElabM (expected name text)
     if (← getCommandState).messages.hasErrors then return "unsupported_signature"
     let some info := saved.env.find? name | return "missing"
-    let .ok actual := serExprDag info.type | return "unsupported_signature"
+    let .ok actual := signatureDag saved.env info.type | return "unsupported_signature"
     return if actual == ty then "verified" else "type_mismatch"
   catch _ => return "unsupported_signature"
   finally setCommandState saved
@@ -56,6 +66,13 @@ private partial def unwrapOptions (cmd : Syntax) : Syntax :=
   if cmd.isOfKind ``Parser.Command.«in» && cmd[0].isOfKind ``Parser.Command.«set_option» then
     unwrapOptions cmd[2]
   else cmd
+
+-- Local instances affect implicit arguments in the type and disappear on
+-- import. Restore just this scope command, never arbitrary attributes.
+private def isLocalInstance (cmd : Syntax) : Bool :=
+  match cmd with
+  | `(command| attribute [local instance] $ids:ident*) => !ids.isEmpty
+  | _ => false
 
 private partial def scan (requests : List (String × String)) : FrontendM (List (String × Json)) := do
   let mut results := []
@@ -68,7 +85,7 @@ private partial def scan (requests : List (String × String)) : FrontendM (List 
     let (cmd, ps, messages) := Parser.parseCommand (← getInputContext) pm (← getParserState) {}
     if messages.hasErrors || Parser.isTerminalCommand cmd then break
     setParserState ps
-    if [``Parser.Command.«namespace», ``Parser.Command.«section», ``Parser.Command.«end»,
+    if isLocalInstance cmd || [``Parser.Command.«namespace», ``Parser.Command.«section», ``Parser.Command.«end»,
         ``Parser.Command.«variable», ``Parser.Command.«universe», ``Parser.Command.«open»].contains cmd.getKind then
       elabCommandAtFrontend cmd
       if (← getCommandState).messages.hasErrors then break

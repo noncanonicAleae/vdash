@@ -51,12 +51,29 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
     )
     .unwrap();
     let mut source = "import Apc.Proof.Work.Imported\nnamespace Apc\naxiom impossible : False\ntheorem unsafeProof : True := impossible.elim\n".to_owned();
+    source += r#"class Tag where value : Nat
+instance fallback : Tag := ⟨0⟩
+def special : Tag := ⟨1⟩
+section
+attribute [local instance] special
+theorem scopedTag : Tag.value = 1 := rfl
+theorem differentTag : Tag.value = 1 := rfl
+end
+theorem outerTag : Tag.value = 0 := rfl
+theorem branch (x : Option Nat) (h : match x with | some a => a = 1 | none => False) : True := trivial
+theorem changedBranch (x : Option Nat) (h : match x with | some a => a = 1 | none => False) : True := trivial
+"#;
     let mut names = vec![];
     for id in [
         "root",
         "one",
         "two",
         "wrong",
+        "scopedTag",
+        "differentTag",
+        "outerTag",
+        "branch",
+        "changedBranch",
         "imported",
         "unsafeProof",
         "missing",
@@ -70,7 +87,18 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
         "stale",
     ] {
         let name = format!("Apc.{id}");
-        if !matches!(id, "root" | "imported" | "unsafeProof" | "missing") {
+        if !matches!(
+            id,
+            "root"
+                | "imported"
+                | "unsafeProof"
+                | "missing"
+                | "scopedTag"
+                | "differentTag"
+                | "outerTag"
+                | "branch"
+                | "changedBranch"
+        ) {
             source += &format!("theorem {id} : True := trivial\n");
         }
         if id != "unlisted" {
@@ -86,10 +114,14 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
             id: id.into(),
             kind: kind.into(),
             lean_name: name,
-            statement: if id == "malformed" {
-                "theorem malformed : True := trivial".into()
-            } else {
-                format!("theorem {id} : {ty}")
+            statement: match id {
+                "malformed" => "theorem malformed : True := trivial".into(),
+                "scopedTag" => "theorem scopedTag : Tag.value = 1".into(),
+                "differentTag" => "theorem differentTag : @Tag.value fallback = 1".into(),
+                "outerTag" => "theorem outerTag : Tag.value = 0".into(),
+                "branch" => "theorem branch (x : Option Nat) (h : match x with | some a => a = 1 | none => False) : True".into(),
+                "changedBranch" => "theorem changedBranch (x : Option Nat) (h : match x with | some a => a = 2 | none => False) : True".into(),
+                _ => format!("theorem {id} : {ty}"),
             },
             file: if id == "elsewhere" {
                 "lean/Apc/Proof/Work/Other.lean".into()
@@ -137,7 +169,7 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
         .filter(|(_, g)| g.status == "proved")
         .map(|(k, _)| k.as_str())
         .collect();
-    assert_eq!(proved, ["one", "two"]);
+    assert_eq!(proved, ["branch", "one", "outerTag", "scopedTag", "two"]);
     assert_eq!(st.goals["one"].verified_round, Some(1));
     assert_eq!(st.goals["root"].status, "open");
     assert_eq!(
@@ -150,6 +182,8 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
         "type_mismatch"
     );
     for (id, outcome) in [
+        ("differentTag", "type_mismatch"),
+        ("changedBranch", "type_mismatch"),
         ("imported", "wrong_module"),
         ("unsafeProof", "nonstandard_axiom"),
         ("missing", "missing"),
@@ -161,7 +195,7 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
         );
     }
     let (events, _) = events::follow(&eng.ctx.campaign.events_file(), 0);
-    assert_eq!(events.iter().filter(|e| e.kind == "goal").count(), 2);
+    assert_eq!(events.iter().filter(|e| e.kind == "goal").count(), 5);
     assert_eq!(
         events
             .iter()
@@ -169,7 +203,7 @@ fn final_verification_recognizes_only_eligible_lemmas_once() {
                 && e.data["outcome"] == "verified"
                 && e.data["primary"] == "root")
             .count(),
-        2
+        5
     );
 
     // A successful primary gets its ordinary claim check. The next lemma
