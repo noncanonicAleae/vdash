@@ -303,7 +303,7 @@ impl App {
             "note" => {
                 let t = e.str("text");
                 if t.contains("not logged in") {
-                    for b in ["claude", "gemini"] {
+                    for b in ["claude", "gemini", "codex"] {
                         if t.starts_with(b) {
                             self.backends.entry(b.into()).or_default().unavailable = true;
                         }

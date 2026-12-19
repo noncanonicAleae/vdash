@@ -1918,3 +1918,7 @@ Gemini owns M8-03..M8-06.
   tests, `cli::model_refresh_reads_agy_models_and_rechecks_rejected_claude_models`.
   Live: `vdash model refresh` listed 14 Gemini models including `gemini-4-neon-*`,
   and its free recheck of `claude:fable` got the `credits_required` refusal.
+
+- [ ] M8-09 · Codex subscription backend. Select Codex by role from the CLI or TUI,
+  run sandboxed headless calls, validate replies through the existing engine and
+  report login, quota and subprocess failures. Verify with offline subprocess tests.

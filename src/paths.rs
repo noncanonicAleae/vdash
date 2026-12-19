@@ -559,9 +559,11 @@ pub fn init_campaign_with_package(
     let single_backend = match (
         available_backends.contains(&BackendKind::Claude),
         available_backends.contains(&BackendKind::Gemini),
+        available_backends.contains(&BackendKind::Codex),
     ) {
-        (true, false) => Some(BackendKind::Claude),
-        (false, true) => Some(BackendKind::Gemini),
+        (true, false, false) => Some(BackendKind::Claude),
+        (false, true, false) => Some(BackendKind::Gemini),
+        (false, false, true) => Some(BackendKind::Codex),
         _ => None,
     };
 
@@ -571,7 +573,7 @@ pub fn init_campaign_with_package(
             toml_text.push_str(&format!("{role} = \"{b}\"\n"));
         }
         Some(format!(
-            "only backend '{b}' found; assigned every role in [roles] to '{b}'"
+            "assigned every role in [roles] to available backend '{b}'"
         ))
     } else {
         None
@@ -741,6 +743,11 @@ pub fn doctor(cfg: &Config) -> (String, bool) {
         vcmd.args(extra).arg("--version");
         match proc::run(&mut vcmd, None, timeout) {
             Ok(out) if !out.timed_out && out.status == Some(0) => match kind {
+                BackendKind::Codex => {
+                    let (ok, message) = crate::backend::codex::login_status(&bcfg.command);
+                    all_ok &= ok;
+                    lines.push(message);
+                }
                 BackendKind::Claude => {
                     lines.push(format!("{kind} ({prog}): ok (login: not checked)"));
                 }

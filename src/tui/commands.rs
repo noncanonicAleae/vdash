@@ -53,7 +53,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("help", "", "list commands"),
     ("status", "", "campaign summary"),
     ("model", "[default | refresh | <role|all> <backend>[:<model>][,<backend>[:<model>]] | <backend> <model>]", "show or change which backend and model serves each role"),
-    ("login", "[claude|gemini]", "sign in to your Claude or Gemini account"),
+    ("login", "[claude|gemini|codex]", "sign in to your Claude, Gemini or Codex account"),
     ("search", "<query>", "search Mathlib, campaign Lean files, and online Loogle docs"),
     ("btw", "<question>", "ask the monitor a side question; work continues"),
     ("spec", "[feedback]", "draft or revise the spec; loops until the reviewers say ok"),
@@ -94,7 +94,7 @@ pub const ROLES: &[&str] = &[
     "worker",
 ];
 
-pub const BACKENDS: &[&str] = &["claude", "gemini"];
+pub const BACKENDS: &[&str] = &["claude", "gemini", "codex"];
 
 fn usage(name: &str) -> String {
     let (n, a, _) = COMMANDS.iter().find(|(n, _, _)| *n == name).copied().unwrap_or((name, "", ""));
@@ -145,7 +145,7 @@ pub fn parse(line: &str) -> Result<Input, String> {
             [] | ["list"] => Ok(Cmd::Model(None)),
             ["default"] => Ok(Cmd::ModelDefault),
             ["refresh"] => Ok(Cmd::ModelRefresh),
-            [backend @ ("claude" | "gemini"), model] => {
+            [backend @ ("claude" | "gemini" | "codex"), model] => {
                 let entry = if let Some(rest) = model.strip_prefix(&format!("{backend}:")) {
                     format!("{backend}:{rest}")
                 } else {
@@ -160,7 +160,7 @@ pub fn parse(line: &str) -> Result<Input, String> {
                 for part in entry.split(',') {
                     let backend = part.split(':').next().unwrap_or("");
                     if !BACKENDS.contains(&backend) {
-                        return Err(format!("unknown backend '{backend}'. Backends: claude, gemini"));
+                        return Err(format!("unknown backend '{backend}'. Backends: claude, gemini, codex"));
                     }
                 }
                 Ok(Cmd::Model(Some((role.to_string(), entry.to_string()))))
@@ -170,7 +170,7 @@ pub fn parse(line: &str) -> Result<Input, String> {
                     return Err(format!("unknown role '{role}'. Roles: {}", ROLES.join(", ")));
                 }
                 if !BACKENDS.contains(backend) {
-                    return Err(format!("unknown backend '{backend}'. Backends: claude, gemini"));
+                    return Err(format!("unknown backend '{backend}'. Backends: claude, gemini, codex"));
                 }
                 Ok(Cmd::Model(Some((role.to_string(), format!("{backend}:{model}")))))
             }
@@ -179,7 +179,7 @@ pub fn parse(line: &str) -> Result<Input, String> {
         "login" | "signin" | "auth" => match words.as_slice() {
             [] => Ok(Cmd::Login(None)),
             [b] if BACKENDS.contains(b) => Ok(Cmd::Login(Some((*b).to_string()))),
-            [_] => Err("unknown backend. Usage: /login [claude|gemini]".to_string()),
+            [_] => Err("unknown backend. Usage: /login [claude|gemini|codex]".to_string()),
             _ => Err(usage("login")),
         },
         "search" | "mathlib" | "loogle" => {
@@ -276,7 +276,7 @@ pub fn complete(line: &str, agents: &[String], models: &crate::models::Catalog) 
         [prefix] => COMMANDS.iter().filter(|(n, _, _)| n.starts_with(prefix)).map(|(n, _, _)| format!("/{n}")).collect(),
         ["login", b] => BACKENDS.iter().filter(|x| x.starts_with(b)).map(|x| format!("/login {x}")).collect(),
         ["model", role] => ["default", "refresh"].iter().chain(ROLES).filter(|r| r.starts_with(role)).map(|r| format!("/model {r}")).collect(),
-        ["model", backend @ ("claude" | "gemini"), model_prefix] => models_for_backend(backend)
+        ["model", backend @ ("claude" | "gemini" | "codex"), model_prefix] => models_for_backend(backend)
             .iter()
             .filter(|m| m.starts_with(model_prefix))
             .map(|m| format!("/model {backend} {m}"))
@@ -395,11 +395,11 @@ mod tests {
         assert_eq!(complete("/model wo", &[], &cat), vec!["/model worker"]);
         assert_eq!(complete("/model de", &[], &cat), vec!["/model default"]);
         assert_eq!(complete("/model worker g", &[], &cat), vec!["/model worker gemini", "/model worker gemini,claude"]);
-        assert_eq!(complete("/model worker gemini,c", &[], &cat), vec!["/model worker gemini,claude"]);
+        assert_eq!(complete("/model worker gemini,c", &[], &cat), vec!["/model worker gemini,claude", "/model worker gemini,codex"]);
         assert_eq!(complete("/model claude g", &[], &cat), Vec::<String>::new());
         assert_eq!(complete("/model worker claude:o", &[], &cat), vec!["/model worker claude:opus"]);
         assert_eq!(complete("/model worker gemini gemini-3.8-flash-h", &[], &cat), vec!["/model worker gemini gemini-3.8-flash-high"]);
-        assert_eq!(complete("/login c", &[], &cat), vec!["/login claude"]);
+        assert_eq!(complete("/login c", &[], &cat), vec!["/login claude", "/login codex"]);
         assert_eq!(complete("/logs w", &["worker-1".into(), "critic-2".into()], &cat), vec!["/logs worker-1"]);
         assert!(complete("plain", &[], &cat).is_empty());
         assert_eq!(complete("/model r", &[], &cat), vec!["/model refresh", "/model reviewer"]);

@@ -4,6 +4,7 @@
 
 pub(crate) mod budget;
 pub mod claude;
+pub mod codex;
 pub mod fake;
 pub mod gemini;
 pub mod pool;
@@ -142,7 +143,7 @@ pub fn scrub_env(cmd: &mut Command, ctx: &Ctx) {
         "CLAUDE_EFFORT",
         "ANTHROPIC_BASE_URL",
     ];
-    let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+    let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"];
     for (k, _) in std::env::vars_os() {
         let Some(k) = k.to_str() else { continue };
         if strip_exact.contains(&k) || strip_prefixes.iter().any(|p| k.starts_with(p)) {

@@ -39,7 +39,7 @@ We rebuild three of the paper's four components: spec writing (§2.1), proof syn
 - **Agents write only Lean files.** All other campaign state (plan, state, bulletin,
   lead notes, amendment records) is written by the engine from the agents' replies.
 
-## 3. Backends: Claude and Gemini side by side
+## 3. Subscription backends
 One trait: `Backend::run(AgentCall) -> AgentResult`. Exact argv, result fields and
 failure classification are in `ROADMAP.md` (§1 facts, cards M2-02 and M2-03).
 
@@ -51,7 +51,13 @@ failure classification are in `ROADMAP.md` (§1 facts, cards M2-02 and M2-03).
   -p=<skill + prompt>`. It has the same structured-output mechanism as Claude; it has
   no system-prompt flag and takes the prompt as an argument, not on stdin, so prompts
   are size-capped. Each backend's command is configurable.
-- Both: API-key variables are stripped from the child environment
+- **Codex** runs `codex exec --json` with the skill, prompt and reply schema on
+  stdin. Vdash validates the final agent message with the same validator and repair
+  path used by other backends. Lean roles use workspace-write sandboxing, readers use
+  read-only, and the critic starts an ephemeral session outside the campaign with
+  shell tools disabled. Follow-ups resume the returned thread ID. Subscription mode
+  forces ChatGPT login and strips OpenAI and Codex API keys.
+- All backends: API-key variables are stripped from the child environment
   (`use_subscription = true`); user settings, MCP servers and extensions are switched
   off for agents as far as each CLI allows.
 - **Follow-ups resume the session** (user request 2026-11-18, facts C16/A18). A

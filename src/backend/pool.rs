@@ -102,6 +102,7 @@ impl Pool {
             match k {
                 BackendKind::Claude => v.push(Arc::new(super::claude::ClaudeCli::new(c.command.clone()))),
                 BackendKind::Gemini => v.push(Arc::new(super::gemini::AgyCli::new(c.command.clone()))),
+                BackendKind::Codex => v.push(Arc::new(super::codex::CodexCli::new(c.command.clone()))),
             }
         }
         Pool::new(ctx, v)
@@ -462,6 +463,52 @@ mod tests {
 
     fn paused_events(ctx: &Ctx) -> Vec<events::Event> {
         events::tail(&ctx.campaign.events_file(), 100).0.into_iter().filter(|e| e.kind == "backend_paused").collect()
+    }
+
+    #[test]
+    fn configured_codex_worker_runs_and_resumes() {
+        let tmp = TempDir::new().unwrap();
+        let script = tmp.path().join("codex.sh");
+        std::fs::write(&script, r#"set -eu
+test "$1" = exec
+test -f campaign.toml
+if test -f args; then
+  usage='{"input_tokens":24,"cached_input_tokens":12,"output_tokens":6}'
+else
+  usage='{"input_tokens":16,"cached_input_tokens":9,"output_tokens":4}'
+fi
+printf '%s\n' "$@" > args
+cat > prompt
+printf '%s\n' '{"type":"thread.started","thread_id":"abc"}' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}' "{\"type\":\"turn.completed\",\"usage\":$usage}"
+"#).unwrap();
+        let ctx = ctx_with(&tmp, &format!(
+            "\n[roles]\nworker = 'codex:test-model'\n[backends.codex]\ncommand = ['sh', '{}']\nmax_concurrent = 1\n",
+            script.display()
+        ));
+        let pool = Pool::from_config(&ctx);
+        let mut request = call(Role::Worker);
+        request.cwd = ctx.campaign.root.clone();
+        request.profile = Profile::Lean;
+        request.skill = "worker skill".into();
+        let first = pool.run(&ctx, 0, Role::Worker, &request).unwrap().result;
+        assert_eq!(first.failure, None);
+        assert_eq!(first.structured.unwrap()["ok"], true);
+        let args = std::fs::read_to_string(request.cwd.join("args")).unwrap();
+        assert!(args.contains("--sandbox\nworkspace-write\n"));
+        assert!(args.contains("--model\ntest-model\n"));
+        assert!(std::fs::read_to_string(request.cwd.join("prompt")).unwrap().contains("worker skill"));
+        request.resume = Some(super::super::Resume {
+            session: super::super::Session { backend: BackendKind::Codex, id: first.session.unwrap() },
+            prompt: "follow up".into(),
+        });
+        let second = pool.run(&ctx, 0, Role::Worker, &request).unwrap();
+        assert!(second.result.resumed);
+        assert_eq!(second.result.tokens, Some(10));
+        let delta = second.result.token_usage.unwrap();
+        assert_eq!((delta.input_tokens, delta.cached_input_tokens, delta.output_tokens), (5, 3, 2));
+        assert!(std::fs::read_to_string(request.cwd.join("args")).unwrap().ends_with("resume\nabc\n-\n"));
+        let prompt = std::fs::read_to_string(request.cwd.join("prompt")).unwrap();
+        assert!(prompt.contains("follow up") && !prompt.contains("worker skill"));
     }
 
     #[test]

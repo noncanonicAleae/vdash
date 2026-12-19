@@ -198,6 +198,7 @@ const LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 pub fn suggest(cat: &Catalog, backend: BackendKind, model: &str) -> Option<String> {
     let list = cat.for_backend(&backend.to_string());
     match backend {
+        BackendKind::Codex => None,
         BackendKind::Claude => list.iter().find(|m| m.as_str() != model).cloned(),
         BackendKind::Gemini => {
             let level = model.rsplit('-').next().filter(|l| LEVELS.contains(l));
@@ -360,6 +361,7 @@ pub fn catalog_text(cat: &Catalog) -> String {
         cat.gemini.join(", "),
         if cat.gemini_live { "" } else { "  (built-in list; `/model refresh` reads `agy models`)" }
     ));
+    s.push_str("  codex    CLI default, or specify codex:<model>\n");
     for (k, why) in &cat.rejected {
         s.push_str(&format!("  unavailable: {k} ({why})\n"));
     }
