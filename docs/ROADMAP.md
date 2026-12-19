@@ -1947,3 +1947,19 @@ Gemini owns M8-03..M8-06.
   backends and skip ones already listed. Tests: `pool::tests::token_budget_holds_never_outlive_their_call`,
   `pool::tests::an_unwritable_budget_ledger_keeps_the_finished_answer`,
   `models::tests::parses_codex_models_keeping_only_listed_slugs_by_priority`, completion tests.
+
+- 2026-12-19 (Claude) · Follow-ups batch 3 (Codex). Restart enforcement:
+  `round_data.base_commit` records the engine's last commit (round start,
+  integration, accepted amendment; `engine::record_base_commit`); `enforce_against_git`
+  soft-resets agent commits back to it before judging the diff, and removes files an
+  agent commit added. Codex: `--output-schema` with the strict form of the reply
+  schema (`codex::strict_schema`; all replies but the lead summary), Lean profile
+  gets `sandbox_workspace_write.network_access=true`; failures are sorted as model /
+  quota only from Codex's own error events; thread usage persists in
+  `<state>/codex-sessions.json`. Live facts, codex-cli 0.179.0 (2026-12-19): a map
+  schema is refused `invalid_json_schema` before inference; the strict worker schema
+  returns a bare JSON reply; workspace-write with network reached loogle (HTTP 200);
+  a bad model gives "The '<m>' model is not supported when using Codex with a ChatGPT
+  account." (free). Tests: `engine::tests::git_enforce_sees_edits_an_agent_committed`,
+  `codex::tests::strict_schemas_for_every_reply_that_has_one`, extended codex parse and
+  thread-counter tests.

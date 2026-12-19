@@ -51,12 +51,19 @@ failure classification are in `ROADMAP.md` (§1 facts, cards M2-02 and M2-03).
   -p=<skill + prompt>`. It has the same structured-output mechanism as Claude; it has
   no system-prompt flag and takes the prompt as an argument, not on stdin, so prompts
   are size-capped. Each backend's command is configurable.
-- **Codex** runs `codex exec --json` with the skill, prompt and reply schema on
-  stdin. Vdash validates the final agent message with the same validator and repair
-  path used by other backends. Lean roles use workspace-write sandboxing, readers use
-  read-only, and the critic starts an ephemeral session outside the campaign with
-  shell tools disabled. Follow-ups resume the returned thread ID. Subscription mode
-  forces ChatGPT login and strips OpenAI and Codex API keys.
+- **Codex** runs `codex exec --json` with the skill and prompt on stdin. When the
+  reply schema has a strict form, `--output-schema` enforces it (every reply but the
+  lead summary, whose `goal_status` map has none); otherwise the schema goes in the
+  prompt. Vdash validates the final agent message with the same validator and repair
+  path used by other backends. Lean roles use workspace-write sandboxing with network
+  access (online Loogle, as Claude has web tools), readers use read-only without
+  network, and the critic starts an ephemeral session outside the campaign with shell
+  tools disabled. Codex agents get a general shell, not an allowlist: the snapshot
+  revert, and after a restart the check against the engine's last commit (which also
+  undoes agent commits), keep the trust boundary. Follow-ups resume the returned
+  thread ID; cumulative thread usage is kept on disk so a resumed turn is charged
+  only its own tokens. Subscription mode forces ChatGPT login and strips OpenAI and
+  Codex API keys.
 - All backends: API-key variables are stripped from the child environment
   (`use_subscription = true`); user settings, MCP servers and extensions are switched
   off for agents as far as each CLI allows.

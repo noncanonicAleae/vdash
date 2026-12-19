@@ -1573,7 +1573,8 @@ pub fn integrate(eng: &mut Engine, round: u32) -> Result<()> {
                     }
                 }
             })?;
-            util::commit_all(&eng.ctx.campaign, &format!("vdash: integrate round {round}"))?;
+            let h = util::commit_all(&eng.ctx.campaign, &format!("vdash: integrate round {round}"))?;
+            super::record_base_commit(&eng.ctx, &h);
             eng.bulletin(round, "integrator", v["notes"].as_str().unwrap_or("integrated verified lemmas"));
             return Ok(());
         }

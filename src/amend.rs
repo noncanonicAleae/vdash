@@ -691,10 +691,11 @@ pub fn apply(ctx: &Ctx, n: u32, approved_by: &str, accept_weakening: bool) -> Re
         }
     })?;
 
-    util::commit_all(
+    let h = util::commit_all(
         &ctx.campaign,
         &format!("amend: {:03} {}", n, rec.slug),
     )?;
+    crate::engine::record_base_commit(ctx, &h);
 
     events::emit(
         ctx,

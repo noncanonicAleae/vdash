@@ -285,15 +285,37 @@ pub fn record_engine_file(ctx: &Ctx, rel: &str) {
     });
 }
 
+/// Record the commit the engine just made (round start, integration, an accepted
+/// amendment). Any later commit in the round is an agent's: see `enforce_against_git`.
+pub fn record_base_commit(ctx: &Ctx, hash: &str) {
+    let _ = util::update_state(&ctx.campaign, |s| {
+        if !s.round_data.is_object() {
+            s.round_data = json!({});
+        }
+        s.round_data["base_commit"] = json!(hash);
+    });
+}
+
 pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<policy::Violation>> {
-    let engine_files = util::load_state(&ctx.campaign).map(|s| s.round_data["engine_files"].clone()).unwrap_or_default();
+    let round_data = util::load_state(&ctx.campaign).map(|s| s.round_data).unwrap_or_default();
+    let engine_files = round_data["engine_files"].clone();
+    let mut vs = Vec::new();
+    // An agent may have committed its edits, so that `git status` against HEAD shows
+    // nothing. Move HEAD back to the engine's last commit, keeping the files, so those
+    // edits are judged below like any other.
+    if let Some(base) = round_data["base_commit"].as_str() {
+        let head = util::git(&ctx.campaign, &["rev-parse", "HEAD"])?;
+        if head.trim() != base {
+            util::git(&ctx.campaign, &["reset", "-q", "--soft", base])?;
+            vs.push(policy::Violation { path: "HEAD".into(), change: "committed" });
+        }
+    }
     let written_by_engine = |path: &str| {
         engine_files[path].as_str().is_some_and(|h| {
             std::fs::read(ctx.campaign.root.join(path)).is_ok_and(|b| util::sha256_hex(&b) == h)
         })
     };
     let out = util::git(&ctx.campaign, &["status", "--porcelain", "-uall", "--no-renames"])?;
-    let mut vs = Vec::new();
     for line in out.lines() {
         if line.len() < 4 {
             continue;
@@ -316,7 +338,11 @@ pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<
         if ok {
             continue;
         }
-        if code == "??" {
+        if code == "??" || code.starts_with('A') {
+            // New since the engine's commit: untracked, or added by an agent commit.
+            if code != "??" {
+                util::git(&ctx.campaign, &["rm", "-q", "--cached", "--ignore-unmatch", "--", &path])?;
+            }
             let _ = std::fs::remove_file(ctx.campaign.root.join(&path));
             vs.push(policy::Violation { path, change: "created" });
         } else {
@@ -331,7 +357,11 @@ pub fn enforce_against_git(ctx: &Ctx, allowed: &BTreeSet<String>) -> Result<Vec<
 fn initial_round_data(ctx: &Ctx, revise_plan: bool) -> Result<Value> {
     let path = ctx.campaign.root.join("campaign.toml");
     let bytes = std::fs::read(&path).map_err(|e| VdashError::io_path(&path, e))?;
-    Ok(json!({"revise_plan": revise_plan, "engine_files": {"campaign.toml": util::sha256_hex(&bytes)}}))
+    let mut data = json!({"revise_plan": revise_plan, "engine_files": {"campaign.toml": util::sha256_hex(&bytes)}});
+    if let Ok(head) = util::git(&ctx.campaign, &["rev-parse", "HEAD"]) {
+        data["base_commit"] = json!(head.trim());
+    }
+    Ok(data)
 }
 
 fn all_accepted(s: &State) -> bool {
@@ -593,5 +623,44 @@ mod tests {
         let vs = enforce_against_git(&ctx, &BTreeSet::new()).unwrap();
         assert_eq!(vs.iter().map(|v| v.path.as_str()).collect::<Vec<_>>(), vec!["plan.json"]);
         assert_eq!(std::fs::read_to_string(camp.join("plan.json")).unwrap(), "{\"revision\": 5}\n");
+    }
+
+    #[test]
+    fn git_enforce_sees_edits_an_agent_committed() {
+        let tmp = TempDir::new().unwrap();
+        let host = tmp.path().join("host");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
+        let camp = tmp.path().join("camp");
+        paths::init_campaign(&camp, &host, None, &[BackendKind::Claude]).unwrap();
+        let ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
+        let base = util::commit_all(&ctx.campaign, "baseline").unwrap();
+        let data = initial_round_data(&ctx, false).unwrap();
+        assert_eq!(data["base_commit"], base);
+        util::update_state(&ctx.campaign, |s| s.round_data = data).unwrap();
+        let toml = std::fs::read_to_string(camp.join("campaign.toml")).unwrap();
+        // An agent edits a trusted file, adds a stray one, and commits both, plus its
+        // own (allowed) proof file.
+        std::fs::write(camp.join("campaign.toml"), "agent edit\n").unwrap();
+        std::fs::write(camp.join("stray.txt"), "x").unwrap();
+        let proof = format!("{}Mine.lean", ctx.proof_rel_prefix());
+        std::fs::create_dir_all(camp.join(&proof).parent().unwrap()).unwrap();
+        std::fs::write(camp.join(&proof), "-- mine\n").unwrap();
+        util::commit_all(&ctx.campaign, "agent: sneaky").unwrap();
+        let allowed: BTreeSet<String> = [proof.clone()].into();
+        let vs = enforce_against_git(&ctx, &allowed).unwrap();
+        let mut got: Vec<(&str, &str)> = vs.iter().map(|v| (v.path.as_str(), v.change)).collect();
+        got.sort();
+        assert_eq!(got, vec![("HEAD", "committed"), ("campaign.toml", "modified"), ("stray.txt", "created")]);
+        assert_eq!(util::git(&ctx.campaign, &["rev-parse", "HEAD"]).unwrap().trim(), base);
+        assert_eq!(std::fs::read_to_string(camp.join("campaign.toml")).unwrap(), toml);
+        assert!(!camp.join("stray.txt").exists());
+        assert_eq!(std::fs::read_to_string(camp.join(&proof)).unwrap(), "-- mine\n");
+        // A commit the engine made itself and recorded is not an agent's.
+        std::fs::write(camp.join("plan.json"), "{}\n").unwrap();
+        record_engine_file(&ctx, "plan.json");
+        let h = util::commit_all(&ctx.campaign, "vdash: integrate").unwrap();
+        record_base_commit(&ctx, &h);
+        assert!(enforce_against_git(&ctx, &allowed).unwrap().is_empty());
     }
 }
