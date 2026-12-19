@@ -69,6 +69,8 @@ pub struct Pool {
 /// Which backend actually served a call.
 pub struct Served {
     pub result: AgentResult,
+    /// Reported usage across all backend attempts, including transient retries.
+    pub usage: Option<super::TokenUsage>,
     pub entry: RoleEntry,
     /// Time spent waiting for a slot or for a paused backend, not running the CLI.
     pub waited: Duration,
@@ -195,6 +197,7 @@ impl Pool {
         let mut retried_transient: BTreeMap<BackendKind, bool> = BTreeMap::new();
         let t0 = Instant::now();
         let mut ran = Duration::ZERO;
+        let mut usage = None;
         let prefer = call.resume.as_ref().map(|r| r.session.backend);
         loop {
             let cands = self.candidates(ctx, role);
@@ -268,10 +271,17 @@ impl Pool {
                 }
                 match best {
                     Some((_, e)) => {
+                        let Some(reservation) = super::budget::reserve(ctx)? else {
+                            if self.stopping() {
+                                return Err(crate::error::VdashError::new(130, "stopped while waiting for token budget"));
+                            }
+                            let _ = self.cv.wait_timeout(g, Duration::from_millis(250)).unwrap();
+                            continue;
+                        };
                         let h = g.health.get_mut(&e.backend).unwrap();
                         h.in_use += 1;
                         h.calls += 1;
-                        Some(e)
+                        Some((e, reservation))
                     }
                     None if self.stopping() => {
                         return Err(crate::error::VdashError::new(130, format!("stopped while waiting for a backend for role {role}")));
@@ -286,7 +296,7 @@ impl Pool {
                     }
                 }
             };
-            let Some(entry) = picked else { continue };
+            let Some((entry, reservation)) = picked else { continue };
             on_pick(&entry);
             let backend = self.backends[&entry.backend].clone();
             let mut c = call.clone();
@@ -306,13 +316,21 @@ impl Pool {
             let mut g = self.inner.lock().unwrap();
             let h = g.health.get_mut(&entry.backend).unwrap();
             h.in_use -= 1;
+            let attempt = result.token_usage.or_else(|| result.tokens.map(super::TokenUsage::total_only));
+            if let Some(counts) = attempt {
+                usage.get_or_insert_with(super::TokenUsage::default).add(counts);
+            }
+            if let Err(err) = reservation.finish(ctx, attempt) {
+                self.cv.notify_all();
+                return Err(err);
+            }
             let stopping = self.stopping();
             match &result.failure {
                 // A stop (or kill) is under way: report the failure, never retry it.
                 Some(_) if stopping => {
                     drop(g);
                     self.cv.notify_all();
-                    return Ok(Served { result, entry, waited });
+                    return Ok(Served { result, entry, waited, usage });
                 }
                 Some(Failure::Quota) => {
                     let now = Instant::now();
@@ -397,7 +415,7 @@ impl Pool {
                     if was_paused && result.failure.is_none() {
                         events::emit(ctx, round, "backend_resumed", json!({"backend": entry.backend.to_string()}));
                     }
-                    return Ok(Served { result, entry, waited });
+                    return Ok(Served { result, entry, waited, usage });
                 }
             }
         }
@@ -775,5 +793,76 @@ mod tests {
             assert!(h[&BackendKind::Gemini].unavailable);
             assert_eq!(g.count(Role::Worker), 1);
         }
+    }
+
+    #[test]
+    fn token_budget_counts_retries_and_survives_a_new_pool() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 3\n");
+        let fake = Arc::new(FakeBackend::new(BackendKind::Claude));
+        fake.fail(Role::Worker, Failure::Crash);
+        fake.always(Role::Worker, json!({}));
+        for _ in 0..2 {
+            let pool = Pool::new(&ctx, vec![fake.clone()]);
+            let err = pool.run(&ctx, 1, Role::Worker, &call(Role::Worker)).err().unwrap();
+            assert_eq!(err.code, 4);
+            assert!(err.message.contains("token budget"));
+        }
+        assert_eq!(fake.count(Role::Worker), 1);
+    }
+
+    #[test]
+    fn token_budget_serializes_the_last_reservation() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 10\n");
+        let first = super::super::budget::reserve(&ctx).unwrap().unwrap();
+        assert!(super::super::budget::reserve(&ctx).unwrap().is_none());
+        first.finish(&ctx, Some(crate::backend::TokenUsage::total_only(4))).unwrap();
+        let second = super::super::budget::reserve(&ctx).unwrap().unwrap();
+        second.finish(&ctx, Some(crate::backend::TokenUsage::total_only(7))).unwrap();
+        assert!(super::super::budget::reserve(&ctx).is_err());
+        assert!(crate::status::render(&ctx).unwrap().contains("11/10"));
+    }
+
+    #[test]
+    fn cache_policy_preserves_legacy_totals_and_enforces_the_selected_limit() {
+        let tmp = TempDir::new().unwrap();
+        let mut ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 100\ncount_cached_input = false\n");
+        std::fs::create_dir_all(&ctx.state_dir).unwrap();
+        crate::jsonio::write_atomic(ctx.state_dir.join("tokens.json"),
+            &json!({"reported":30,"estimated":10,"pending":{}})).unwrap();
+        let usage = crate::backend::TokenUsage {
+            input_tokens: 20, cached_input_tokens: 70, output_tokens: 10, total_tokens: 100,
+        };
+        let first = crate::backend::budget::reserve(&ctx).unwrap().unwrap();
+        first.finish(&ctx, Some(usage)).unwrap();
+        let text = crate::status::render(&ctx).unwrap();
+        assert!(text.contains("70/100 charged") && text.contains("30 unclassified"), "{text}");
+        ctx.cfg.budget.count_cached_input = true;
+        assert!(crate::backend::budget::reserve(&ctx).is_err());
+        ctx.cfg.budget.count_cached_input = false;
+        let last = crate::backend::budget::reserve(&ctx).unwrap().unwrap();
+        last.finish(&ctx, None).unwrap();
+        assert!(crate::backend::budget::reserve(&ctx).is_err());
+    }
+
+    #[test]
+    fn concurrent_pools_share_the_campaign_token_budget() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 100\nreserve_tokens = 50\n");
+        let fake = Arc::new(FakeBackend::new(BackendKind::Claude).with_delay(Duration::from_millis(40)));
+        fake.always(Role::Worker, json!({}));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..6).map(|_| {
+                let pool = Pool::new(&ctx, vec![fake.clone()]);
+                let ctx = &ctx;
+                scope.spawn(move || pool.run(ctx, 1, Role::Worker, &call(Role::Worker)))
+            }).collect();
+            let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 2);
+            assert!(results.iter().filter_map(|r| r.as_ref().err()).all(|e| e.code == 4));
+        });
+        assert_eq!(fake.count(Role::Worker), 2);
+        assert!(crate::status::render(&ctx).unwrap().contains("100 estimated"));
     }
 }

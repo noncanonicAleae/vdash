@@ -103,6 +103,7 @@ pub fn parse(stdout: &str) -> AgentResult {
             return r;
         }
     };
+    r.set_usage(super::TokenUsage::gemini(&v["usage"]));
     r.session = v.get("conversation_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
         // `error` is an object `{message, code}` for startup failures and a plain
@@ -133,7 +134,6 @@ pub fn parse(stdout: &str) -> AgentResult {
     }
     r.text = v.get("response").and_then(Value::as_str).unwrap_or("").to_string();
     r.structured = v.get("structured_output").filter(|s| s.is_object()).cloned();
-    r.tokens = v.get("usage").and_then(|u| u.get("total_tokens")).and_then(Value::as_u64);
     for d in v.get("denied_actions").and_then(Value::as_array).into_iter().flatten() {
         let action = d.get("action").and_then(Value::as_str).unwrap_or("?");
         let name = d.get("display_name").and_then(Value::as_str).unwrap_or("");

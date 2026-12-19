@@ -164,6 +164,9 @@ pub struct BackendCfg {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
+    pub max_tokens: Option<u64>,
+    pub count_cached_input: bool,
+    pub reserve_tokens: u64,
     pub max_rounds: u32,
     pub max_leads: usize,
     pub max_parallel_lean: usize,
@@ -179,6 +182,9 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
+            max_tokens: None,
+            count_cached_input: true,
+            reserve_tokens: 50_000,
             max_rounds: 20,
             max_leads: 3,
             max_parallel_lean: 4,
@@ -280,6 +286,9 @@ struct RawRoles {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawBudget {
+    count_cached_input: Option<bool>,
+    max_tokens: Option<u64>,
+    reserve_tokens: Option<u64>,
     max_rounds: Option<u32>,
     max_leads: Option<usize>,
     max_parallel_lean: Option<usize>,
@@ -551,6 +560,9 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
 
     let def_budget = Budget::default();
     let budget = Budget {
+        max_tokens: raw.budget.max_tokens,
+        count_cached_input: raw.budget.count_cached_input.unwrap_or(def_budget.count_cached_input),
+        reserve_tokens: raw.budget.reserve_tokens.unwrap_or(def_budget.reserve_tokens),
         max_rounds: raw.budget.max_rounds.unwrap_or(def_budget.max_rounds),
         max_leads: raw.budget.max_leads.unwrap_or(def_budget.max_leads),
         max_parallel_lean: raw
@@ -576,7 +588,8 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
         spec_max_rounds: raw.budget.spec_max_rounds.unwrap_or(def_budget.spec_max_rounds),
     };
 
-    if budget.max_rounds < 1
+    if budget.max_tokens == Some(0) || budget.reserve_tokens == 0
+        || budget.max_rounds < 1
         || budget.max_leads < 1
         || budget.max_parallel_lean < 1
         || budget.agent_timeout_s < 1

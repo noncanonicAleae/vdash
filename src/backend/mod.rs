@@ -2,10 +2,13 @@
 //! scripted fake for tests. Everything above this module calls models through
 //! [`pool::Pool`], never a backend directly.
 
+pub(crate) mod budget;
 pub mod claude;
 pub mod fake;
 pub mod gemini;
 pub mod pool;
+mod usage;
+pub use usage::TokenUsage;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -103,6 +106,7 @@ pub struct AgentResult {
     pub failure: Option<Failure>,
     pub cost_usd: Option<f64>,
     pub tokens: Option<u64>,
+    pub token_usage: Option<TokenUsage>,
     pub seconds: f64,
     pub denials: Vec<String>,
     /// The argv used, with the skill text replaced by its hash.
@@ -114,6 +118,13 @@ pub struct AgentResult {
     pub retry_after: Option<Duration>,
     /// True when this call continued an earlier session.
     pub resumed: bool,
+}
+
+impl AgentResult {
+    fn set_usage(&mut self, usage: Option<TokenUsage>) {
+        self.tokens = usage.map(|u| u.total_tokens);
+        self.token_usage = usage;
+    }
 }
 
 pub trait Backend: Send + Sync {

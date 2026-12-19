@@ -155,6 +155,7 @@ pub fn run_full(ctx: &Ctx, pool: &Pool, round: u32, req: Request<'_>) -> Result<
     };
     let served = pool.run_cb(ctx, round, req.role, &call, &announce)?;
     let mut result = served.result;
+    let mut usage = served.usage;
     let backend_kind = served.entry.backend;
     let backend = backend_kind.to_string();
     let model = served.entry.model.clone();
@@ -192,7 +193,7 @@ pub fn run_full(ctx: &Ctx, pool: &Pool, round: u32, req: Request<'_>) -> Result<
             // No repair call while a stop or kill is under way.
             Outcome::Failed(format!("stopped before a repair attempt: {}", errs.join("; ")))
         } else {
-            attempts.push(json!({"argv": result.argv, "raw": result.raw, "errors": errs}));
+            attempts.push(json!({"argv": result.argv, "raw": result.raw, "errors": errs, "token_usage": usage}));
             // One repair attempt on the same role. With a session it continues the
             // same conversation, which already holds the prompt and the bad reply.
             let previous = util::clip(
@@ -211,6 +212,9 @@ pub fn run_full(ctx: &Ctx, pool: &Pool, round: u32, req: Request<'_>) -> Result<
                 prompt: format!("<validation_errors>\n{errors}\n</validation_errors>\nYour previous reply did not match the required JSON shape. Reply again with one JSON object that fixes every error above.\n"),
             });
             let s2 = pool.run(ctx, round, req.role, &c2)?;
+            if let Some(counts) = s2.usage {
+                usage.get_or_insert_default().add(counts);
+            }
             result = s2.result;
             waited += s2.waited.as_secs_f64();
             if let Some(sid) = result.session.clone() {
@@ -261,7 +265,8 @@ pub fn run_full(ctx: &Ctx, pool: &Pool, round: u32, req: Request<'_>) -> Result<
         "failure": match &outcome { Outcome::Failed(f) => Some(f.clone()), _ => None },
         "denials": result.denials,
         "cost_usd": cost,
-        "tokens": result.tokens,
+        "tokens": usage.map(|u| u.total_tokens),
+        "token_usage": usage,
         "seconds": secs,
         "waited_s": waited,
     });
@@ -276,7 +281,7 @@ pub fn run_full(ctx: &Ctx, pool: &Pool, round: u32, req: Request<'_>) -> Result<
         ctx,
         round,
         "agent_finished",
-        json!({"agent": id, "role": req.role.to_string(), "backend": backend, "goal": req.label, "failure": failure, "cost_usd": cost, "seconds": secs, "waited_s": waited, "resumed": resumed}),
+        json!({"agent": id, "role": req.role.to_string(), "backend": backend, "goal": req.label, "failure": failure, "token_usage": usage, "cost_usd": cost, "seconds": secs, "waited_s": waited, "resumed": resumed}),
     );
     Ok(Ran { id, outcome, session })
 }
@@ -320,6 +325,45 @@ mod tests {
         assert!(evs.iter().any(|e| e.kind == "agent_finished" && e.str("agent") == id));
         let s = util::load_state(&c.campaign).unwrap();
         assert_eq!(s.usage["monitor"]["claude"].calls, 1);
+    }
+
+    #[test]
+    fn transcript_and_event_sum_retries_and_repairs() {
+        use crate::backend::{AgentResult, Backend, TokenUsage};
+        use std::sync::atomic::AtomicUsize;
+
+        struct Script(AtomicUsize);
+        impl Backend for Script {
+            fn kind(&self) -> BackendKind { BackendKind::Claude }
+
+            fn run(&self, _: &Ctx, _: &AgentCall) -> AgentResult {
+                let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+                AgentResult {
+                    failure: (attempt == 0).then_some(Failure::Crash),
+                    structured: Some(if attempt == 1 { json!({}) } else { good() }),
+                    token_usage: Some(TokenUsage {
+                        input_tokens: 3, cached_input_tokens: 5, output_tokens: 2, total_tokens: 10,
+                    }),
+                    ..Default::default()
+                }
+            }
+        }
+
+        let tmp = TempDir::new().unwrap();
+        let mut c = ctx(&tmp);
+        c.cfg.budget.max_tokens = Some(100);
+        c.cfg.budget.count_cached_input = false;
+        let pool = Pool::new(&c, vec![Arc::new(Script(AtomicUsize::new(0)))]);
+        let (id, out) = run(&c, &pool, 1, Request::new(Role::Monitor, Reply::Monitor, "q")).unwrap();
+        assert_eq!(out, Outcome::Ok(good()));
+        let t: Value = jsonio::read_json(c.campaign.round_logs_dir(1).join(format!("{id}.json"))).unwrap();
+        assert_eq!(t["tokens"], 30);
+        assert_eq!(t["token_usage"]["cached_input_tokens"], 15);
+        assert_eq!(t["earlier_attempts"][0]["token_usage"]["total_tokens"], 20);
+        let events = events::tail(&c.campaign.events_file(), 10).0;
+        let finished = events.iter().find(|e| e.kind == "agent_finished").unwrap();
+        assert_eq!(finished.data["token_usage"], t["token_usage"]);
+        assert!(crate::status::render(&c).unwrap().contains("15/100 charged"));
     }
 
     #[test]
