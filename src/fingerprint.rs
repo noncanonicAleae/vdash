@@ -22,6 +22,8 @@ static DRIVER_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct ClosureEntry {
     pub module: String,
     pub ext: bool,
+    #[serde(default)]
+    pub matcher: bool,
     pub ser: Option<String>,
 }
 
