@@ -447,6 +447,8 @@ vdash [-C <DIR>] amend list | approve <N> [--accept-weakening] | reject <N> | pr
 
 ---
 
+Team verification recognizes additional planned lemmas reported by a worker in its assigned file after independently checking the theorem type and axioms. To opt out, set `recognize_additional_lemmas = false` in `[policy]` in `campaign.toml`.
+
 ## 12. Background & Status
 
 - Vdash is an independent reimplementation. DeepMind released only the Lean artifacts ([google-deepmind/code-verification](https://github.com/google-deepmind/code-verification)), not the agent framework; the design here follows the paper's description. The paper itself is not redistributed in this repository: fetch it from its official source and, if you want `docs/PAPER_NOTES.md` references to resolve, save the text as `docs/references/alphaproof_code_signal.txt` (git-ignored).
