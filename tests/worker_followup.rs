@@ -27,6 +27,46 @@ fn approved_isort(tmp: &TempDir) -> Ctx {
 }
 
 #[test]
+fn clean_confirmation_requires_a_changed_reply_or_build_to_repeat() {
+    require_lean!();
+    let tmp = TempDir::new().unwrap();
+    let ctx = approved_isort(&tmp);
+    let file = "lean/Apc/Proof/Work/Helper.lean";
+    let work = ctx.campaign.root.join("lean/Apc/Proof/Work");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("Base.lean"), "def Apc.base := 1\n").unwrap();
+    fs::write(work.join("Helper.lean"), "import Apc.Proof.Work.Base\ntheorem Apc.helper : True := trivial\n").unwrap();
+
+    // The helper checks, but the assigned theorem is still missing.
+    let partial = json!({"goal_id":"g", "status":"partial", "lean_names":["Apc.helper"],
+        "new_definitions":[], "notes":"Only the helper is complete."});
+    for (change, expected_calls) in [("none", 2), ("reply", 3), ("import", 3)] {
+        let fb = Arc::new(FakeBackend::new(BackendKind::Claude));
+        fb.reply(Role::Worker, partial.clone());
+        let mut second = partial.clone();
+        if change == "reply" {
+            second["notes"] = json!("I found a different proof strategy.");
+        }
+        fb.func(Role::Worker, move |call| {
+            if change == "import" {
+                fs::write(call.cwd.join("lean/Apc/Proof/Work/Base.lean"), "def Apc.base := 2\n").unwrap();
+            }
+            second.clone()
+        });
+        fb.reply(Role::Worker, partial.clone());
+        let pool = Pool::new(&ctx, vec![fb.clone()]);
+        let eng = engine::Engine::new(ctx.clone(), &pool, Opts::default(), Default::default());
+        let (_, out) = engine::team::run_worker_checked_with(&eng, 1, file, false, Some(&["Apc.goal".into()]), |_| {
+            vdash::agents::Request::new(Role::Worker, vdash::schemas::Reply::Worker, "prove goal").label("g")
+        }).unwrap();
+        assert_eq!(out.ok().unwrap()["status"], "partial");
+        let calls = fb.calls.lock().unwrap();
+        assert_eq!(calls.len(), expected_calls, "changed {change}");
+        assert!(calls[1..].iter().all(|c| c.prompt.contains("<engine_check>")));
+    }
+}
+
+#[test]
 fn failed_check_resumes_the_session_and_clean_file_is_promoted_without_a_call() {
     require_lean!();
     let tmp = TempDir::new().unwrap();
