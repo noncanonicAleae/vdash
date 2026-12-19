@@ -2,6 +2,8 @@
 //! integrate, amend. Agents never talk to each other; every hand-off is a
 //! validated reply that the engine carries, and every claim is re-checked here.
 
+mod recognition;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::Mutex;
@@ -1448,6 +1450,9 @@ pub fn verify(eng: &mut Engine, round: u32) -> Result<()> {
             }
         }
     })?;
+    if !eng.opts.single && eng.ctx.cfg.policy.recognize_additional_lemmas {
+        recognition::recognize(eng, round)?;
+    }
     Ok(())
 }
 
