@@ -600,17 +600,18 @@ pub fn verify_claim(ctx: &Ctx, file: &str, names: &[String], defs: &[(String, St
 
 /// `Ok` when `file` builds with no sorry; otherwise the `vdash check` report.
 pub fn file_status(ctx: &Ctx, file: &str) -> std::result::Result<(), String> {
-    match lean::build::check_file_report(ctx, std::path::Path::new(file), &ctx.campaign.root) {
-        Ok((report, ok, rep)) => {
+    file_status_with_key(ctx, file).0
+}
+
+fn file_status_with_key(ctx: &Ctx, file: &str) -> (std::result::Result<(), String>, Option<String>) {
+    match lean::build::check_file_report_with_key(ctx, std::path::Path::new(file), &ctx.campaign.root) {
+        Ok((report, rep, key)) => {
             record_module_times(ctx, &rep);
             let last = report.trim_end().lines().last().unwrap_or("");
-            if ok && last == "OK" {
-                Ok(())
-            } else {
-                Err(report)
-            }
+            let status = if rep.ok && last == "OK" { Ok(()) } else { Err(report) };
+            (status, key)
         }
-        Err(e) => Err(e.message),
+        Err(e) => (Err(e.message), None),
     }
 }
 
@@ -661,6 +662,7 @@ pub fn run_worker_checked_with<'a>(
 ) -> Result<(String, Outcome)> {
     let mut diag: Option<String> = None;
     let mut clean_followup = false;
+    let mut last_confirmation = None;
     let mut session: Option<crate::backend::Session> = None;
     let mut last = (String::new(), Outcome::Failed("not run".into()));
     for attempt in 0..=WORKER_RETRIES {
@@ -703,7 +705,8 @@ pub fn run_worker_checked_with<'a>(
             let vs = policy::restore_trusted(&eng.ctx, snap)?;
             policy::report(&eng.ctx, round, &vs);
         }
-        let check_res = match file_status(&eng.ctx, file) {
+        let (status, build_key) = file_status_with_key(&eng.ctx, file);
+        let check_res = match status {
             Ok(()) => Ok(()),
             Err(report) => {
                 let last_line = report.trim_end().lines().last().unwrap_or("");
@@ -744,6 +747,13 @@ pub fn run_worker_checked_with<'a>(
                 if attempt >= WORKER_RETRIES {
                     break;
                 }
+                // The worker already answered this question. Only suppress an
+                // exact repeat after rechecking the build and trying promotion.
+                let confirmation = build_key.zip(last.1.ok().cloned());
+                if !eng.opts.single && clean_followup && confirmation.is_some() && confirmation == last_confirmation {
+                    break;
+                }
+                last_confirmation = confirmation;
                 // File compiled cleanly, but the worker reported stuck/partial (e.g. missing `vdash` in sandbox).
                 events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} compiled cleanly; asking worker to confirm proved status")}));
                 clean_followup = true;
