@@ -183,6 +183,7 @@ impl Backend for CodexCli {
                     return AgentResult {
                         backend: Some(self.kind()),
                         failure: Some(Failure::AgentError(e.to_string())),
+                        not_started: true,
                         ..Default::default()
                     }
                 }
@@ -231,6 +232,7 @@ impl Backend for CodexCli {
             Err(e) => AgentResult {
                 failure: Some(Failure::Crash),
                 raw: e.message,
+                not_started: true,
                 ..Default::default()
             },
         };

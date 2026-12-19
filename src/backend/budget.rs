@@ -73,6 +73,10 @@ fn update<T>(ctx: &Ctx, change: impl FnOnce(&mut Ledger) -> Result<T>) -> Result
     result
 }
 
+/// Exit code of the error raised when the campaign budget is used up. The engine
+/// treats it like a stop: the round pauses, and no agent is recorded as failed.
+pub const BUDGET_EXHAUSTED: u8 = 4;
+
 pub(super) struct Reservation(u64);
 
 /// None means another call holds the remaining allowance. Retry after it settles.
@@ -83,7 +87,7 @@ pub(super) fn reserve(ctx: &Ctx) -> Result<Option<Reservation>> {
     update(ctx, |ledger| {
         let used = ledger.used(ctx.cfg.budget.count_cached_input);
         if used >= limit {
-            return Err(VdashError::new(4, format!(
+            return Err(VdashError::new(BUDGET_EXHAUSTED, format!(
                 "campaign token budget exhausted ({used}/{limit}, {} estimated). Raise [budget] max_tokens to continue",
                 ledger.estimated
             )));

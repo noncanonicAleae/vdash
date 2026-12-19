@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use super::plan::{self, Goal, Plan};
 use super::{bulletin_tail, Engine};
 use crate::agents::{self, Outcome, Request};
+use crate::backend::budget::BUDGET_EXHAUSTED;
 use crate::config::Role;
 use crate::error::{VdashError, Result};
 use crate::events;
@@ -1030,6 +1031,15 @@ pub fn leads(eng: &mut Engine, round: u32) -> Result<()> {
     Ok(())
 }
 
+/// A used-up token budget pauses the round like a stop: the batch is not recorded,
+/// so no goal is charged a failed attempt, and the stage reruns once the budget is raised.
+fn budget_check(batch: &[Value]) -> Result<()> {
+    match batch.iter().find_map(|v| v["budget_exhausted"].as_str()) {
+        Some(msg) => Err(VdashError::new(BUDGET_EXHAUSTED, msg)),
+        None => Ok(()),
+    }
+}
+
 fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Shared) -> Result<()> {
     let ctx = &eng.ctx;
     let id = lead.lead_id.as_str();
@@ -1083,6 +1093,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
                     match agents::run(&eng.ctx, eng.pool, round, req) {
                         Ok((agent, Outcome::Ok(v))) => json!({"agent": agent, "file": file, "reply": v}),
                         Ok((agent, Outcome::Failed(f))) => json!({"agent": agent, "file": file, "failed": f}),
+                        Err(e) if e.code == BUDGET_EXHAUSTED => json!({"file": file, "budget_exhausted": e.message}),
                         Err(e) => json!({"file": file, "failed": e.message}),
                     }
                 }))
@@ -1090,6 +1101,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
             .collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
+    budget_check(&fals)?;
     for f in &fals {
         let r = &f["reply"];
         if r["verdict"] == "false" {
@@ -1193,6 +1205,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
                     match run_worker_checked_with(eng, round, &a.file, false, promote.as_deref(), build) {
                         Ok((agent, Outcome::Ok(v))) => json!({"agent": agent, "goal_id": a.goal, "file": a.file, "reply": v}),
                         Ok((agent, Outcome::Failed(f))) => json!({"agent": agent, "goal_id": a.goal, "file": a.file, "failed": f}),
+                        Err(e) if e.code == BUDGET_EXHAUSTED => json!({"goal_id": a.goal, "file": a.file, "budget_exhausted": e.message}),
                         Err(e) => json!({"goal_id": a.goal, "file": a.file, "failed": e.message}),
                     }
                 })
@@ -1200,6 +1213,7 @@ fn run_lead(eng: &Engine, round: u32, lead: &LeadAssign, plan: &Plan, sh: &Share
             .collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
+    budget_check(&workers)?;
     set_rd(eng, &["leads", id, "workers"], json!(workers))?;
     // (d) summary
     let mut compact: Vec<Value> = workers

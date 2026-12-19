@@ -188,7 +188,7 @@ impl Backend for ClaudeCli {
                 }
                 r
             }
-            Err(e) => AgentResult { failure: Some(Failure::Crash), raw: e.message, ..Default::default() },
+            Err(e) => AgentResult { failure: Some(Failure::Crash), raw: e.message, not_started: true, ..Default::default() },
         };
         r.backend = Some(BackendKind::Claude);
         r.model = call.model.clone();

@@ -321,7 +321,7 @@ impl Pool {
             if let Some(counts) = attempt {
                 usage.get_or_insert_with(super::TokenUsage::default).add(counts);
             }
-            if let Err(err) = reservation.finish(ctx, attempt) {
+            if let Err(err) = reservation.finish(ctx, result.charge()) {
                 self.cv.notify_all();
                 return Err(err);
             }
@@ -438,7 +438,7 @@ mod tests {
         std::fs::create_dir_all(&host).unwrap();
         std::fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
         let camp = tmp.path().join("c");
-        paths::init_campaign(&camp, &host, None, &BackendKind::ALL).unwrap();
+        paths::init_campaign(&camp, &host, None, &[BackendKind::Claude, BackendKind::Gemini]).unwrap();
         let p = camp.join("campaign.toml");
         let mut t = std::fs::read_to_string(&p).unwrap();
         t.push_str(extra);
@@ -856,6 +856,32 @@ printf '%s\n' '{"type":"thread.started","thread_id":"abc"}' '{"type":"item.compl
             assert!(err.message.contains("token budget"));
         }
         assert_eq!(fake.count(Role::Worker), 1);
+    }
+
+    #[test]
+    fn calls_that_fail_before_a_model_runs_cost_no_budget() {
+        use crate::backend::{AgentResult, TokenUsage};
+        let tmp = TempDir::new().unwrap();
+        let ctx = ctx_with(&tmp, "\n[budget]\nmax_tokens = 100\nreserve_tokens = 40\n");
+        let free = [
+            AgentResult { failure: Some(Failure::Crash), not_started: true, ..Default::default() },
+            AgentResult { failure: Some(Failure::NotLoggedIn), ..Default::default() },
+            AgentResult { failure: Some(Failure::Quota), ..Default::default() },
+            AgentResult { failure: Some(Failure::ModelUnavailable("x".into())), ..Default::default() },
+        ];
+        for r in &free {
+            assert_eq!(r.charge(), Some(TokenUsage::default()));
+            super::super::budget::reserve(&ctx).unwrap().unwrap().finish(&ctx, r.charge()).unwrap();
+        }
+        assert!(crate::status::render(&ctx).unwrap().contains("0/100 charged"));
+        // A crash or timeout after the CLI started may have spent tokens: keep the estimate.
+        let unknown = AgentResult { failure: Some(Failure::Timeout), ..Default::default() };
+        assert_eq!(unknown.charge(), None);
+        super::super::budget::reserve(&ctx).unwrap().unwrap().finish(&ctx, unknown.charge()).unwrap();
+        assert!(crate::status::render(&ctx).unwrap().contains("40/100 charged"));
+        // Reported usage always wins, even on a failure.
+        let reported = AgentResult { failure: Some(Failure::Quota), tokens: Some(7), ..Default::default() };
+        assert_eq!(reported.charge(), Some(TokenUsage::total_only(7)));
     }
 
     #[test]

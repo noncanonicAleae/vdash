@@ -204,7 +204,7 @@ impl Backend for AgyCli {
                 }
                 r
             }
-            Err(e) => AgentResult { failure: Some(Failure::Crash), raw: e.message, ..Default::default() },
+            Err(e) => AgentResult { failure: Some(Failure::Crash), raw: e.message, not_started: true, ..Default::default() },
         };
         r.backend = Some(BackendKind::Gemini);
         r.model = call.model.clone();

@@ -20,7 +20,7 @@ use vdash::paths::{self, Ctx};
 
 fn approved_isort(tmp: &TempDir) -> Ctx {
     let camp = tmp.path().join("camp");
-    paths::init_campaign(&camp, common::real_host_project(), Some("isort"), &BackendKind::ALL).unwrap();
+    paths::init_campaign(&camp, common::real_host_project(), Some("isort"), &[BackendKind::Claude, BackendKind::Gemini]).unwrap();
     let ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
     vdash::approve::approve(&ctx).unwrap();
     Ctx::for_test(&camp, tmp.path().join("state")).unwrap()

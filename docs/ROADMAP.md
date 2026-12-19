@@ -1922,3 +1922,15 @@ Gemini owns M8-03..M8-06.
 - [ ] M8-09 · Codex subscription backend. Select Codex by role from the CLI or TUI,
   run sandboxed headless calls, validate replies through the existing engine and
   report login, quota and subprocess failures. Verify with offline subprocess tests.
+
+- 2026-12-19 (Claude) · Follow-ups to PRs #3/#4, batch 1. Budget: a call that fails
+  before a model runs (CLI not started, not logged in, quota refused, model rejected)
+  is charged 0 instead of its reservation (`AgentResult::charge`, `not_started`).
+  A used-up budget (`budget::BUDGET_EXHAUSTED`, code 4) from workers or falsifiers
+  now pauses the lead stage before the batch is recorded, so no goal is charged a
+  failed attempt; raising `max_tokens` resumes the round. `init`: workers use every
+  installed backend in parallel; other roles keep the built-in split, with a missing
+  Claude/Gemini's entries going to Codex if installed, else to the other one
+  (`paths::init_roles`). Tests: `pool::tests::calls_that_fail_before_a_model_runs_cost_no_budget`,
+  `engine::used_up_token_budget_pauses_the_round_without_failing_workers`,
+  `paths::tests::init_gives_a_missing_backends_roles_to_an_installed_one`.

@@ -2,7 +2,7 @@
 //! scripted fake for tests. Everything above this module calls models through
 //! [`pool::Pool`], never a backend directly.
 
-pub(crate) mod budget;
+pub mod budget;
 pub mod claude;
 pub mod codex;
 pub mod fake;
@@ -119,9 +119,24 @@ pub struct AgentResult {
     pub retry_after: Option<Duration>,
     /// True when this call continued an earlier session.
     pub resumed: bool,
+    /// The CLI never ran (it could not be started), so no model tokens were spent.
+    pub not_started: bool,
 }
 
 impl AgentResult {
+    /// Usage to charge against the campaign budget. `None` means unknown, so the
+    /// reservation is kept as an estimate. Calls that failed before a model ran
+    /// (CLI not started, not logged in, quota refused, model rejected) cost nothing.
+    pub fn charge(&self) -> Option<TokenUsage> {
+        let reported = self.token_usage.or_else(|| self.tokens.map(TokenUsage::total_only));
+        if reported.is_some() {
+            return reported;
+        }
+        let before_model = self.not_started
+            || matches!(self.failure, Some(Failure::NotLoggedIn | Failure::Quota | Failure::ModelUnavailable(_)));
+        before_model.then(TokenUsage::default)
+    }
+
     fn set_usage(&mut self, usage: Option<TokenUsage>) {
         self.tokens = usage.map(|u| u.total_tokens);
         self.token_usage = usage;

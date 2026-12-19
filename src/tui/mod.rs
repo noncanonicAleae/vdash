@@ -1161,7 +1161,7 @@ mod tests {
         std::fs::create_dir_all(&host).unwrap();
         std::fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
         let camp = tmp.path().join("c");
-        crate::paths::init_campaign(&camp, &host, None, &crate::config::BackendKind::ALL).unwrap();
+        crate::paths::init_campaign(&camp, &host, None, &[crate::config::BackendKind::Claude, crate::config::BackendKind::Gemini]).unwrap();
         let ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
         let (tx, rx) = mpsc::channel();
         let mut s = Session { runner: Runner { ctx: ctx.clone(), tx }, ctx, app: App::new("c"), ui: Ui::default(), rx, offset: 0, pending_login: None, pending_approve: false, verbose: None };

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -456,6 +456,53 @@ pub fn init_campaign(
     init_campaign_with_package(dir, host, example, Some("Apc"), available_backends)
 }
 
+/// `[roles]` for a new campaign. Workers use every installed backend in parallel.
+/// Other roles keep the built-in split, except that an entry on a missing backend goes
+/// to Codex if it is installed, else to the other of Claude and Gemini. With exactly
+/// Claude and Gemini installed the built-in split already does this (no `[roles]`).
+fn init_roles(available: &[BackendKind]) -> Option<(String, String)> {
+    let has = |b: &BackendKind| available.contains(b);
+    let (claude, gemini) = (has(&BackendKind::Claude), has(&BackendKind::Gemini));
+    let codex = has(&BackendKind::Codex);
+    if claude && gemini && !codex || !available.iter().any(has) {
+        return None;
+    }
+    let substitute = |b: BackendKind| -> BackendKind {
+        if has(&b) {
+            b
+        } else if codex {
+            BackendKind::Codex
+        } else if claude {
+            BackendKind::Claude
+        } else {
+            BackendKind::Gemini
+        }
+    };
+    let mut text = String::from("\n[roles]\n");
+    let mut used = BTreeSet::new();
+    for role in Role::ALL {
+        let mut list: Vec<String> = Vec::new();
+        if role == Role::Worker {
+            list = BackendKind::ALL.iter().filter(|b| has(b)).map(|b| b.to_string()).collect();
+        }
+        for e in config::default_role_entries(role).into_iter().filter(|_| role != Role::Worker) {
+            let b = substitute(e.backend).to_string();
+            if !list.contains(&b) {
+                list.push(b);
+            }
+        }
+        used.extend(list.iter().cloned());
+        let value = if list.len() == 1 {
+            format!("\"{}\"", list[0])
+        } else {
+            format!("[{}]", list.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", "))
+        };
+        text.push_str(&format!("{role} = {value}\n"));
+    }
+    let used: Vec<String> = used.into_iter().collect();
+    Some((text, format!("assigned [roles] to the installed backends ({})", used.join(", "))))
+}
+
 pub fn init_campaign_with_package(
     dir: impl AsRef<Path>,
     host: impl AsRef<Path>,
@@ -556,28 +603,10 @@ pub fn init_campaign_with_package(
         toml_text.push_str("use_mathlib = false\n");
     }
 
-    let single_backend = match (
-        available_backends.contains(&BackendKind::Claude),
-        available_backends.contains(&BackendKind::Gemini),
-        available_backends.contains(&BackendKind::Codex),
-    ) {
-        (true, false, false) => Some(BackendKind::Claude),
-        (false, true, false) => Some(BackendKind::Gemini),
-        (false, false, true) => Some(BackendKind::Codex),
-        _ => None,
-    };
-
-    let notice = if let Some(b) = single_backend {
-        toml_text.push_str("\n[roles]\n");
-        for role in Role::ALL {
-            toml_text.push_str(&format!("{role} = \"{b}\"\n"));
-        }
-        Some(format!(
-            "assigned every role in [roles] to available backend '{b}'"
-        ))
-    } else {
-        None
-    };
+    let notice = init_roles(available_backends).map(|(roles, note)| {
+        toml_text.push_str(&roles);
+        note
+    });
 
     fs::write(camp.config_file(), toml_text)
         .map_err(|e| VdashError::io_path(camp.config_file(), e))?;
@@ -972,6 +1001,42 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         let err = find_campaign(None, None, &outside).unwrap_err();
         assert_eq!(err.code, 2);
+    }
+
+    #[test]
+    fn init_gives_a_missing_backends_roles_to_an_installed_one() {
+        use BackendKind::{Claude, Codex, Gemini};
+        let tmp = TempDir::new().unwrap();
+        let host = tmp.path().join("host");
+        fs::create_dir_all(&host).unwrap();
+        fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
+        let roles = |name: &str, avail: &[BackendKind]| {
+            let dir = tmp.path().join(name);
+            let notice = init_campaign(&dir, &host, None, avail).unwrap();
+            let cfg = config::load(&dir).unwrap();
+            let of = |r: Role| cfg.entries_for(r).iter().map(|e| e.backend).collect::<Vec<_>>();
+            (notice, of(Role::Architect), of(Role::Reviewer), of(Role::Worker))
+        };
+        // Claude and Gemini only: the built-in split, no [roles] written.
+        let (n, a, r, w) = roles("cg", &[Claude, Gemini]);
+        assert!(n.is_none());
+        assert_eq!((a, r, w), (vec![Claude], vec![Gemini], vec![Claude, Gemini]));
+        // All three: the built-in split, with workers on all three in parallel.
+        let (n, a, r, w) = roles("cgx", &[Claude, Gemini, Codex]);
+        assert!(n.is_some());
+        assert_eq!((a, r, w), (vec![Claude], vec![Gemini], vec![Claude, Gemini, Codex]));
+        // Gemini missing: its jobs go to Codex; Claude keeps its own.
+        let (n, a, r, w) = roles("cx", &[Claude, Codex]);
+        assert!(n.unwrap().contains("codex"));
+        assert_eq!((a, r, w), (vec![Claude], vec![Codex], vec![Claude, Codex]));
+        // Claude missing: Codex takes its jobs, Gemini still works on proofs.
+        let (_, a, r, w) = roles("gx", &[Gemini, Codex]);
+        assert_eq!((a, r, w), (vec![Codex], vec![Gemini], vec![Gemini, Codex]));
+        // Only one installed: it does everything.
+        let (_, a, r, w) = roles("g", &[Gemini]);
+        assert_eq!((a, r, w), (vec![Gemini], vec![Gemini], vec![Gemini]));
+        let (_, a, r, w) = roles("x", &[Codex]);
+        assert_eq!((a, r, w), (vec![Codex], vec![Codex], vec![Codex]));
     }
 
     #[test]

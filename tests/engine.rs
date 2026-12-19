@@ -17,7 +17,7 @@ use vdash::paths::{self, Ctx};
 
 fn approved_isort(tmp: &TempDir) -> Ctx {
     let camp = tmp.path().join("camp");
-    paths::init_campaign(&camp, common::real_host_project(), Some("isort"), &BackendKind::ALL).unwrap();
+    paths::init_campaign(&camp, common::real_host_project(), Some("isort"), &[BackendKind::Claude, BackendKind::Gemini]).unwrap();
     let ctx = Ctx::for_test(&camp, tmp.path().join("state")).unwrap();
     vdash::approve::approve(&ctx).unwrap();
     // Reload config written by init (unchanged) and return.
@@ -537,4 +537,50 @@ fn strategy_and_resolved_escalations_reach_orchestrator_leads_and_workers() {
 
     let worker = calls.iter().find(|c| c.role == Role::Worker).expect("worker call");
     assert!(worker.prompt.contains("<strategy>") && worker.prompt.contains("Prove the main theorem unconditionally."));
+}
+
+#[test]
+fn used_up_token_budget_pauses_the_round_without_failing_workers() {
+    require_lean!();
+    let tmp = TempDir::new().unwrap();
+    let mut ctx = approved_isort(&tmp);
+    // The fake reports no usage, so every call is charged its 10-token estimate:
+    // architect, orchestrator and the lead's plan use the whole budget.
+    ctx.cfg.budget.max_tokens = Some(30);
+    ctx.cfg.budget.reserve_tokens = 10;
+    let fb = Arc::new(FakeBackend::new(BackendKind::Claude));
+    let goals: Vec<_> = TARGETS
+        .iter()
+        .enumerate()
+        .map(|(i, t)| json!({"id": format!("t{}", i + 1), "kind": "target", "lean_name": t, "statement": format!("see Challenge.lean: {t}"), "file": "lean/Apc/Solution.lean", "depends_on": [], "parent_target": t}))
+        .collect();
+    fb.reply(Role::Architect, json!({"goals": goals, "rationale": "one goal per target"}));
+    fb.always(Role::Orchestrator, json!({"leads": [{"lead_id": "L1", "goal_ids": ["t1", "t2", "t3", "t4"], "brief": "all targets"}], "revise_plan": false, "integrate": false, "notes": ""}));
+    // The lead plans once per run: the paused round reruns its stage on resume.
+    for _ in 0..2 {
+        fb.reply(Role::TeamLead, json!({"refute": [], "shared": {"definitions": [], "lemma_statements": [], "conventions": ""},
+            "assignments": [{"goal_id": "t1", "file": "lean/Apc/Solution.lean", "instructions": "prove all four", "existing_lemmas": []}]}));
+    }
+    fb.reply(Role::TeamLead, json!({"summary": "proved in Solution.lean", "goal_status": {"t1": "claimed"}, "notes": "", "bulletin": [], "amendments": [], "escalations": []}));
+    let root = ctx.campaign.root.clone();
+    fb.func(Role::Worker, move |_call| {
+        fs::write(root.join("lean/Apc/Solution.lean"), paths::isort_reference_solution("Apc")).unwrap();
+        worker_reply("t1", &["Apc.isort_correct"])
+    });
+    let pool = Pool::new(&ctx, vec![fb.clone()]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let err = engine::run(ctx.clone(), &pool, Opts { rounds: Some(1), single: false }, stop.clone()).unwrap_err();
+    assert_eq!(err.code, vdash::backend::budget::BUDGET_EXHAUSTED, "{}", err.message);
+    assert!(err.message.contains("token budget"), "{}", err.message);
+    // The worker never ran and nothing was recorded against it; the lead was not asked to summarise.
+    assert_eq!(fb.count(Role::Worker), 0);
+    assert_eq!(fb.count(Role::TeamLead), 1);
+    let st = vdash::util::load_state(&ctx.campaign).unwrap();
+    assert!(st.round_data["leads"]["L1"]["workers"].is_null(), "{}", st.round_data);
+    // Raising the budget resumes the same round at the lead stage.
+    ctx.cfg.budget.max_tokens = Some(1_000);
+    let pool = Pool::new(&ctx, vec![fb.clone()]);
+    assert_eq!(engine::run(ctx.clone(), &pool, Opts { rounds: Some(1), single: false }, stop).unwrap(), 0);
+    assert_eq!(fb.count(Role::Worker), 1);
+    assert!(vdash::util::load_state(&ctx.campaign).unwrap().targets.values().all(|t| t.accepted));
 }

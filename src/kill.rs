@@ -139,7 +139,7 @@ mod tests {
         let host = tmp.path().join("host");
         std::fs::create_dir_all(&host).unwrap();
         std::fs::write(host.join("lean-toolchain"), "leanprover/lean4:v4.33.0\n").unwrap();
-        crate::paths::init_campaign(&camp, &host, None, &crate::config::BackendKind::ALL).unwrap();
+        crate::paths::init_campaign(&camp, &host, None, &[crate::config::BackendKind::Claude, crate::config::BackendKind::Gemini]).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         let ctx = Ctx::for_test(&camp, &state).unwrap();
         assert!(kill(&ctx).is_err(), "no engine yet");
