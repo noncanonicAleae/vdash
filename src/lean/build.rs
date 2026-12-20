@@ -732,6 +732,12 @@ pub fn check_file(ctx: &Ctx, file_arg: &Path, cwd: &Path) -> Result<(String, boo
 }
 
 pub fn check_file_report(ctx: &Ctx, file_arg: &Path, cwd: &Path) -> Result<(String, bool, BuildReport)> {
+    let (out, rep, _) = check_file_report_with_key(ctx, file_arg, cwd)?;
+    Ok((out, rep.ok, rep))
+}
+
+/// Also return the checked module's build key, including its transitive imports.
+pub(crate) fn check_file_report_with_key(ctx: &Ctx, file_arg: &Path, cwd: &Path) -> Result<(String, BuildReport, Option<String>)> {
     let resolved = if file_arg.is_absolute() {
         file_arg.to_path_buf()
     } else if ctx.campaign.root.join(file_arg).exists() {
@@ -749,7 +755,7 @@ pub fn check_file_report(ctx: &Ctx, file_arg: &Path, cwd: &Path) -> Result<(Stri
         ));
     }
 
-    let rep = build(
+    let (rep, mut keys) = build_with_keys(
         ctx,
         &ctx.campaign.lean_dir(),
         &ctx.campaign.build_work_dir(),
@@ -794,8 +800,7 @@ pub fn check_file_report(ctx: &Ctx, file_arg: &Path, cwd: &Path) -> Result<(Stri
 
     let mut out = lines.join("\n");
     out.push('\n');
-    let ok = rep.ok;
-    Ok((out, ok, rep))
+    Ok((out, rep, keys.remove(&mod_name)))
 }
 
 #[cfg(test)]
