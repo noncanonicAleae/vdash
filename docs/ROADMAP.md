@@ -45,7 +45,8 @@ M4 interactive app · M5 spec phase · M6 amendments · M7 later · status log.
 
 ### Lean
 - F1. `lean` resolves through `elan`. **Outside** the host project the default
-  toolchain is v4.35.0, not the host's v4.33.0. Setting the environment variable
+  toolchain is v4.35.0, not the host's v4.33.0 (2026-12-20: the host is on v4.36.0
+  and elan's default resolves to v4.37.1; still different). Setting the environment variable
   `ELAN_TOOLCHAIN=<contents of host/lean-toolchain>` pins it. Every Lean subprocess
   must set it.
 - F2. `lean -R <root> -o <out.olean> <file>` compiles one module with no lakefile. The
@@ -1974,3 +1975,8 @@ Gemini owns M8-03..M8-06.
   `engine::tests::git_enforce_sees_edits_an_agent_committed`,
   `codex::tests::login_status_requires_chatgpt_only_in_subscription_mode`,
   `paths::tests::find_campaign_lookup_rules` (symlinked path).
+- 2026-12-20 (Claude): Host `~/lean_math` moved to Lean 4.36.0 + Mathlib v4.36.0
+  (user's request); `lake build` clean. `tests/lean.rs` now takes the expected
+  version from the host's `lean-toolchain` instead of hard-coding 4.33.0. F6's
+  Environment API calls still hold (fingerprint and witness suites pass). Full suite
+  201 passed on 4.36; the isort reference proof still checks unchanged.
