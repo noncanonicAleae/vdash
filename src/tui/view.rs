@@ -158,7 +158,10 @@ fn transcript_lines<'a>(app: &'a App, p: &Palette, width: usize) -> Vec<TLine<'a
             continue;
         }
         let kc = kind_color(p, l.kind);
+        let lean_result = l.who == "lean" && matches!(l.kind, Kind::Good | Kind::Bad);
+        let marker = if lean_result && kc != Color::Reset { "•" } else { icon(l.kind) };
         let text_style = match l.kind {
+            _ if lean_result => Style::default().fg(p.muted),
             Kind::User => Style::default().add_modifier(Modifier::BOLD),
             Kind::Muted => Style::default().fg(p.muted),
             Kind::Output => Style::default(),
@@ -175,7 +178,7 @@ fn transcript_lines<'a>(app: &'a App, p: &Palette, width: usize) -> Vec<TLine<'a
             if i == 0 {
                 out.push(TLine::from(vec![
                     Span::styled(format!(" {:>5} ", l.time), Style::default().fg(p.faint)),
-                    Span::styled(format!(" {} ", icon(l.kind)), Style::default().fg(kc).add_modifier(Modifier::BOLD)),
+                    Span::styled(format!(" {marker} "), Style::default().fg(kc).add_modifier(Modifier::BOLD)),
                     Span::styled(who.clone(), Style::default().fg(who_color(p, &l.who))),
                     Span::raw(" "),
                     Span::styled(chunk, text_style),
@@ -563,22 +566,22 @@ pub fn draw(f: &mut Frame, app: &App, ui: &Ui) {
     // Completion popup above the input.
     if !ui.completions.is_empty() {
         let n = ui.completions.len().min(8) as u16;
-        let w = main.width.min(70);
-        let r = Rect { x: input.x, y: input.y.saturating_sub(n + 2), width: w, height: n + 2 };
         let first = ui.completion_idx.saturating_sub(7);
-        let rows: Vec<TLine> = ui
-            .completions
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(8)
+        let visible = ui.completions.iter().enumerate().skip(first).take(8);
+        // Keep the popup and highlight steady while scrolling or filtering.
+        // Reserve two borders and three spaces, shrinking label padding first.
+        const DESC_WIDTH: usize = 62;
+        let width = (18 + DESC_WIDTH + 5).min(input.width as usize);
+        let label_width = width.saturating_sub(DESC_WIDTH + 5).max(7);
+        let r = Rect { x: input.x, y: input.y.saturating_sub(n + 2), width: width as u16, height: n + 2 };
+        let rows: Vec<TLine> = visible
             .map(|(i, c)| {
                 let sel = i == ui.completion_idx;
                 let st = if sel { Style::default().fg(Color::Black).bg(p.accent) } else { Style::default() };
                 let desc = commands::describe(c);
                 TLine::from(vec![
-                    Span::styled(format!(" {c:<18}"), st.add_modifier(Modifier::BOLD)),
-                    Span::styled(format!(" {desc} "), if sel { st } else { Style::default().fg(p.muted) }),
+                    Span::styled(format!(" {c:<label_width$}"), st.add_modifier(Modifier::BOLD)),
+                    Span::styled(format!(" {desc:<DESC_WIDTH$} "), if sel { st } else { Style::default().fg(p.muted) }),
                 ])
             })
             .collect();
@@ -640,6 +643,36 @@ mod tests {
     }
 
     #[test]
+    fn lean_check_bullets_show_results_in_live_and_replayed_rows() {
+        let mut app = App::new("demo");
+        for text in [
+            "lean/Pilot/Session.lean checks cleanly; the engine records X as proved without asking the worker again",
+            "lean/Pilot/Frame.lean does not check yet; sending the errors back to the worker",
+            "lean/Pilot/Boot.lean compiled cleanly; asking worker to confirm proved status",
+        ] {
+            app.apply(&Event::new(1, "note", json!({"text":text})));
+        }
+        app.apply(&Event::new(1, "note", json!({"text":"resuming round 1"})));
+        let mut p = palette();
+        p.good = Color::Green;
+        p.bad = Color::Red;
+        let rows = transcript_lines(&app, &p, 180);
+        for (row, color) in rows.iter().zip([p.good, p.bad, p.good]) {
+            assert_eq!(row.spans[1].content.trim(), "•");
+            assert_eq!(row.spans[1].style.fg, Some(color));
+            assert_eq!(row.spans[2].content.trim(), "lean");
+            assert_eq!(row.spans[4].style.fg, Some(p.muted));
+        }
+        assert_eq!(rows[3].spans[1].content.trim(), "·");
+        assert!(rows[3].spans[2].content.trim().is_empty());
+        p.good = Color::Reset;
+        p.bad = Color::Reset;
+        let plain = transcript_lines(&app, &p, 180);
+        assert_eq!(plain[0].spans[1].content.trim(), "✓");
+        assert_eq!(plain[1].spans[1].content.trim(), "✗");
+    }
+
+    #[test]
     fn wide_layout_shows_header_panel_and_transcript() {
         let app = fixture();
         let s = render(120, 30, &app, &Ui::default());
@@ -674,6 +707,44 @@ mod tests {
         assert!(!s.contains("agents 0"), "no side panel on a fresh campaign");
         assert!(s.contains("/status"));
         assert!(s.contains("campaign summary"));
+    }
+
+    #[test]
+    fn completion_width_stays_fixed_when_scrolling_and_filtering() {
+        let app = fixture();
+        for width in [70, 100, 130] {
+            let border = format!("╰{}╯", "─".repeat(width.min(85) as usize - 2));
+            for (input, completion_idx) in [("/", 0), ("/", 9), ("/", 25), ("/st", 0), ("/model wo", 0)] {
+                let ui = Ui {
+                    input: input.into(),
+                    cursor: input.len(),
+                    completions: commands::complete(input, &[], &Default::default()),
+                    completion_idx,
+                    ..Default::default()
+                };
+                let screen = render(width, 30, &app, &ui);
+                let bottom = screen.lines().nth(25).unwrap();
+                assert!(bottom.starts_with(&border), "{input} at {completion_idx}: {bottom}");
+            }
+        }
+    }
+
+    #[test]
+    fn completion_popup_fits_descriptions_without_adding_rows() {
+        let app = fixture();
+        let ui = Ui {
+            input: "/".into(),
+            cursor: 1,
+            completions: commands::complete("/", &[], &Default::default()),
+            completion_idx: 4,
+            ..Default::default()
+        };
+        for width in [70, 100, 130] {
+            let screen = render(width, 30, &app, &ui);
+            assert!(screen.contains(commands::describe("/search")), "{screen}");
+            assert!(screen.contains(commands::describe("/review")));
+            assert!(!screen.contains(commands::describe("/approve")));
+        }
     }
 
     /// `VDASH_PRINT_SCREENS=1 cargo test print_screens -- --nocapture` prints the

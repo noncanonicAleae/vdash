@@ -36,6 +36,19 @@ impl Line {
     }
 }
 
+// Worker repairs and older promotion messages are stored as plain notes.
+// Match the engine's file-prefixed messages so unrelated notes stay neutral.
+fn lean_check_note(text: &str) -> Option<Kind> {
+    let (_, result) = text.strip_prefix("lean/")?.split_once(".lean ")?;
+    if result.starts_with("checks cleanly;") || result.starts_with("compiled cleanly;") {
+        Some(Kind::Good)
+    } else if result.starts_with("does not check yet;") {
+        Some(Kind::Bad)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
     pub id: String,
@@ -309,7 +322,10 @@ impl App {
                         }
                     }
                 }
-                Some(line(Kind::Muted, "", t.to_string()))
+                match lean_check_note(t) {
+                    Some(kind) => Some(line(kind, "lean", t.to_string())),
+                    None => Some(line(Kind::Muted, "", t.to_string())),
+                }
             }
             _ => None,
         };
