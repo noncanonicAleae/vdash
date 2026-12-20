@@ -191,6 +191,7 @@ partial def buildClosureMemo (env : Environment) (pkgPrefix : String) (seed : Ar
             let obj := Json.mkObj [
               ("module", Json.str modName),
               ("ext", Json.bool false),
+              ("matcher", Json.bool (isMatcherCore env c && kindOfConst cinfo == "def")),
               ("ser", Json.str ser)
             ]
             let mut nextConsts := exprConsts cinfo.type
