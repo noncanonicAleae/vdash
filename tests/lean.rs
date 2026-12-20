@@ -23,7 +23,10 @@ fn lean_version_and_lean_path_cache_reuse() {
 
     let ctx = Ctx::for_test(&camp_dir, &state_dir).unwrap();
     let tc = lean::toolchain(&ctx.cfg).unwrap();
-    assert_eq!(tc, "leanprover/lean4:v4.33.0");
+    // The host's own pin, whatever version it is (4.36.0 since 2026-12-20).
+    let pinned = fs::read_to_string(host.join("lean-toolchain")).unwrap();
+    assert_eq!(tc, pinned.trim());
+    let version = tc.rsplit(":v").next().unwrap().to_string();
 
     // 1. Child lean --version run from a temp dir reports the host's version
     let mut cmd = lean::command(&ctx, "lean").unwrap();
@@ -31,7 +34,7 @@ fn lean_version_and_lean_path_cache_reuse() {
     let out = proc::run(&mut cmd, None, Duration::from_secs(10)).unwrap();
     assert_eq!(out.status, Some(0));
     assert!(
-        out.stdout_lossy().contains("4.33.0"),
+        out.stdout_lossy().contains(&format!("version {version},")),
         "unexpected lean --version: {}",
         out.stdout_lossy()
     );

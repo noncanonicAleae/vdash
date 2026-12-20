@@ -53,7 +53,8 @@ Follow `docs/ROADMAP.md` §0: cards in ID order, tests first, tick a box only wh
 every "Done when" line holds, and fix the document before deviating from it.
 
 ## Environment facts (verified 2026-11-12)
-- Host Lean project: `~/lean_math` (toolchain `leanprover/lean4:v4.33.0`,
+- Host Lean project: `~/lean_math` (toolchain `leanprover/lean4:v4.36.0` with Mathlib
+  `v4.36.0` since 2026-12-20; was v4.33.0,
   Mathlib under `.lake/packages`). `lake env printenv LEAN_PATH` run there gives the
   Mathlib search path.
 - Outside that directory `lean` resolves to a different toolchain; set
