@@ -74,6 +74,14 @@ private def isLocalInstance (cmd : Syntax) : Bool :=
   | `(command| attribute [local instance] $ids:ident*) => !ids.isEmpty
   | _ => false
 
+-- Mathlib's `lemma` (and Batteries' `lemma`) keep `theorem`'s layout:
+-- modifiers, then `lemma` declId signature body. The name is at the same place.
+private def lemmaKinds : List SyntaxNodeKind := [`lemma, `Batteries.Tactic.Lemma.lemmaCmd]
+
+private def isTheorem (cmd : Syntax) : Bool :=
+  (cmd.isOfKind ``Parser.Command.declaration && cmd[1].isOfKind ``Parser.Command.«theorem») ||
+  lemmaKinds.contains cmd.getKind
+
 private partial def scan (requests : List (String × String)) : FrontendM (List (String × Json)) := do
   let mut results := []
   repeat
@@ -90,7 +98,7 @@ private partial def scan (requests : List (String × String)) : FrontendM (List 
       elabCommandAtFrontend cmd
       if (← getCommandState).messages.hasErrors then break
     let cmd := unwrapOptions cmd
-    if cmd.isOfKind ``Parser.Command.declaration && cmd[1].isOfKind ``Parser.Command.«theorem» then
+    if isTheorem cmd then
       let name := scopedName scope.currNamespace cmd[1][1][0].getId
       for (id, text) in requests do
         if name == id.toName then

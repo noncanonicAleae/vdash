@@ -223,3 +223,79 @@ theorem changedBranch (x : Option Nat) (h : match x with | some a => a = 1 | non
         "root"
     );
 }
+
+#[test]
+fn mathlib_lemma_declarations_are_recognized() {
+    use vdash::backend::pool::Pool;
+    use vdash::engine::{
+        plan::{self, Goal, Plan},
+        team, Engine, Opts,
+    };
+    use vdash::{jsonio, paths::State, policy};
+    require_lean!();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("campaign.toml"),
+        format!(
+            "id='recognition-lemma'\nhost_project='{}'\nuse_mathlib=true\n",
+            common::real_host_project().display()
+        ),
+    )
+    .unwrap();
+    let ctx = vdash::paths::Ctx::for_test(&dir, tmp.path().join("state")).unwrap();
+    let file = "lean/Apc/Proof/Work/Local.lean";
+    fs::create_dir_all(ctx.proof_work_dir()).unwrap();
+    // `lemma`, `set_option … in lemma` and an attribute-carrying `lemma` all count.
+    fs::write(
+        dir.join(file),
+        "import Mathlib.Tactic.Lemma\nnamespace Apc\ntheorem root : True := trivial\n\
+         lemma plain : True := trivial\n\
+         set_option maxHeartbeats 400000 in\nlemma optioned : True := trivial\n\
+         @[simp] lemma tagged : (1 : Nat) = 1 := rfl\n\
+         lemma wrongType : True := trivial\nend Apc\n",
+    )
+    .unwrap();
+    let goal = |id: &str, statement: &str| Goal {
+        id: id.into(),
+        kind: "lemma".into(),
+        lean_name: format!("Apc.{id}"),
+        statement: statement.into(),
+        file: file.into(),
+        depends_on: vec![],
+        parent_target: "Apc.headline".into(),
+    };
+    let plan = Plan {
+        version: 1,
+        revision: 1,
+        goals: vec![
+            goal("root", "theorem root : True"),
+            goal("plain", "lemma plain : True"),
+            goal("optioned", "theorem optioned : True"),
+            goal("tagged", "lemma tagged : (1 : Nat) = 1"),
+            goal("wrongType", "lemma wrongType : False"),
+        ],
+    };
+    let mut st = State::new_init();
+    st.round = 1;
+    st.stage = "verify".into();
+    plan::merge_into_state(None, &plan, &mut st);
+    st.goals.get_mut("root").unwrap().status = "claimed".into();
+    let names = ["Apc.root", "Apc.plain", "Apc.optioned", "Apc.tagged", "Apc.wrongType"];
+    st.round_data = json!({"allowed":[file],"claims":{(file):"L1"},
+      "leads":{"L1":{"refuted":[],"escalations_written":true,"workers":[
+        {"goal_id":"root","file":file,"diagnostic":"File check passed",
+         "reply":{"goal_id":"root","status":"proved","lean_names":names,"new_definitions":[]}}]}}});
+    jsonio::write_atomic(ctx.campaign.plan_file(), &plan).unwrap();
+    jsonio::write_atomic(ctx.campaign.state_file(), &st).unwrap();
+    let pool = Pool::new(&ctx, vec![]);
+    let mut eng = Engine::new(ctx, &pool, Opts::default(), Default::default());
+    eng.snap = Some(policy::snapshot(&eng.ctx));
+    team::verify(&mut eng, 1).unwrap();
+    let st = eng.state().unwrap();
+    for id in ["root", "plain", "optioned", "tagged"] {
+        assert_eq!(st.goals[id].status, "proved", "{id}: {}", st.round_data["additional_lemmas"][id]);
+    }
+    assert_eq!(st.round_data["additional_lemmas"]["wrongType"]["outcome"], "type_mismatch");
+}
