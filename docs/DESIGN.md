@@ -327,6 +327,12 @@ One round:
       writes `notes` to `leads/<id>.md`.
 5. The engine reverts policy violations (§7), then verifies every claimed lemma and
    every witness. Unverified claims are downgraded and noted.
+   Verification also checks additional open planned lemmas reported by workers
+   in their allowed files, including partial replies. Each requires a clean
+   build, module-local theorem, standard axioms and a matching elaborated
+   signature. The checker reconstructs local instance scope and expands Lean
+   registered matcher definitions when comparing types. Successful checks update
+   the individual goal status.
 6. Every `integrate_every` rounds, or on request: the `integrator` moves verified
    lemmas from `Proof/Work/**` to `Proof/Lib/**`, removes duplicates, generalises for
    reuse, refactors the slowest modules, keeps `Solution.lean` importing the library.

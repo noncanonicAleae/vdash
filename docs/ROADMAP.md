@@ -1229,6 +1229,12 @@ agent and between stages), acts, and moves each to `inbox/done/`.
     (`fingerprint::closure`), so an unrelated lemma cannot be passed off as a
     witness. Otherwise the goal goes back to
     `open` and a bulletin line says which check failed.
+  - Independently recognize additional open planned lemmas named in a worker's
+    proved or partial reply for its allowed file. Exclude directly assigned
+    goals and provisional refutations. Require a clean build, a theorem owned by
+    the module, standard axioms and an elaborated type matching the planned
+    signature. Record each outcome separately before integration. Default on,
+    with `policy.recognize_additional_lemmas = false` as an opt-out.
   - Lead-reported `goal_status` is advisory: the engine's result wins.
   - Write lead `notes` to `leads/<id>.md` (replace), `bulletin` items to
     `bulletin.md` (append, prefixed with round and lead id), and queue amendments and

@@ -72,9 +72,14 @@ impl Drop for FileLock {
 /// Compile `Fingerprint.lean` once per `(FINGERPRINT_LEAN, toolchain)` into
 /// `ctx.state_dir/fp_cache/<key>/build/ApcTool/Fingerprint.olean` so `run_driver`
 /// does not re-elaborate the 287-line script on every invocation.
-fn ensure_compiled(ctx: &Ctx) -> Result<PathBuf> {
+fn ensure_compiled(ctx: &Ctx, signatures: bool) -> Result<PathBuf> {
     let tc = lean::toolchain(&ctx.cfg)?;
-    let key = sha256_hex(&format!("v1\0{tc}\0{FINGERPRINT_LEAN}"));
+    let extra = if signatures {
+        include_str!("../lean_src/Signature.lean")
+    } else {
+        ""
+    };
+    let key = sha256_hex(&format!("v1\0{tc}\0{FINGERPRINT_LEAN}{extra}"));
     let fp_root = ctx.state_dir.join("fp_cache").join(&key);
     let src_dir = fp_root.join("src");
     let build_dir = fp_root.join("build");
@@ -108,7 +113,7 @@ fn ensure_compiled(ctx: &Ctx) -> Result<PathBuf> {
         return Ok(build_dir);
     }
 
-    let src = format!("import Lean\n\n{FINGERPRINT_LEAN}\n");
+    let src = format!("import Lean\n\n{FINGERPRINT_LEAN}\n{extra}");
     fs::write(&src_path, &src).map_err(|e| VdashError::io_path(&src_path, e))?;
 
     let seq = DRIVER_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -163,7 +168,7 @@ fn run_driver(
     mode: &str,
     names: &[String],
 ) -> Result<String> {
-    let fp_build = ensure_compiled(ctx)?;
+    let fp_build = ensure_compiled(ctx, mode == "signatures")?;
     let lp = lean::lean_path(ctx, build_dir)?;
     let full_lp = if lp.is_empty() {
         fp_build.display().to_string()
@@ -180,9 +185,23 @@ fn run_driver(
     let names_list = format!("[{}]", quoted_names.join(", "));
 
     let pkg = ctx.pkg();
-    let driver_src = format!(
-        "import ApcTool.Fingerprint\nimport {root_module}\n\n#eval ApcTool.main \"{pkg}\" \"{mode}\" {names_list}\n"
-    );
+    let driver_src = if mode == "signatures" {
+        let file = ctx.campaign.root.join(ctx.campaign.module_path(root_module));
+        let path = serde_json::to_string(&file.to_string_lossy()).unwrap();
+        let module = serde_json::to_string(root_module).unwrap();
+        let pairs = quoted_names
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[name, statement]| format!("({name}, {statement})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("import ApcTool.Fingerprint\nimport {root_module}\n\n#eval ApcTool.Signature.check {path} {module} [{pairs}]\n")
+    } else {
+        format!(
+            "import ApcTool.Fingerprint\nimport {root_module}\n\n#eval ApcTool.main \"{pkg}\" \"{mode}\" {names_list}\n"
+        )
+    };
 
     let pid = std::process::id();
     let seq = DRIVER_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -317,6 +336,19 @@ pub fn axioms(
             format!("invalid JSON from fingerprint driver (axioms): {e}"),
         )
     })
+}
+
+/// Check planned theorem signatures and declaration ownership in the compiled module.
+pub(crate) fn signatures(ctx: &Ctx, module: &str, names: &[String]) -> Result<BTreeMap<String, String>> {
+    let raw = run_driver(
+        ctx,
+        &ctx.campaign.lean_dir(),
+        &ctx.campaign.build_work_dir(),
+        module,
+        "signatures",
+        names,
+    )?;
+    serde_json::from_str(&raw).map_err(|e| VdashError::new(1, format!("invalid signature result: {e}")))
 }
 
 pub fn is_standard_axiom(ax: &str) -> bool {

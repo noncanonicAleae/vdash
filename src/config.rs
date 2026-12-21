@@ -210,16 +210,23 @@ pub enum AmendmentPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(default = "recognition_default")]
+    pub recognize_additional_lemmas: bool,
     pub amendment_policy: AmendmentPolicy,
     pub kernel_recheck: bool,
     pub spillover: bool,
     pub comparator_cmd: String,
 }
 
+fn recognition_default() -> bool {
+    true
+}
+
 impl Default for Policy {
     fn default() -> Self {
         Self {
             amendment_policy: AmendmentPolicy::Manual,
+            recognize_additional_lemmas: recognition_default(),
             kernel_recheck: true,
             spillover: false,
             comparator_cmd: String::new(),
@@ -306,6 +313,7 @@ struct RawBudget {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawPolicy {
+    recognize_additional_lemmas: Option<bool>,
     amendment_policy: Option<AmendmentPolicy>,
     kernel_recheck: Option<bool>,
     spillover: Option<bool>,
@@ -594,6 +602,10 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
 
     let def_policy = Policy::default();
     let policy = Policy {
+        recognize_additional_lemmas: raw
+            .policy
+            .recognize_additional_lemmas
+            .unwrap_or(def_policy.recognize_additional_lemmas),
         amendment_policy: raw
             .policy
             .amendment_policy
