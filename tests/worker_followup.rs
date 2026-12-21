@@ -40,12 +40,14 @@ fn clean_confirmation_requires_a_changed_reply_or_build_to_repeat() {
     // The helper checks, but the assigned theorem is still missing.
     let partial = json!({"goal_id":"g", "status":"partial", "lean_names":["Apc.helper"],
         "new_definitions":[], "notes":"Only the helper is complete."});
-    for (change, expected_calls) in [("none", 2), ("reply", 3), ("import", 3)] {
+    for (change, expected_calls) in [("none", 2), ("notes", 2), ("reply", 3), ("import", 3)] {
         let fb = Arc::new(FakeBackend::new(BackendKind::Claude));
         fb.reply(Role::Worker, partial.clone());
         let mut second = partial.clone();
-        if change == "reply" {
-            second["notes"] = json!("I found a different proof strategy.");
+        if change == "notes" {
+            second["notes"] = json!("I reworded my notes but changed nothing else.");
+        } else if change == "reply" {
+            second["lean_names"] = json!(["Apc.helper", "Apc.other"]);
         }
         fb.func(Role::Worker, move |call| {
             if change == "import" {
@@ -64,6 +66,13 @@ fn clean_confirmation_requires_a_changed_reply_or_build_to_repeat() {
         assert_eq!(calls.len(), expected_calls, "changed {change}");
         assert!(calls[1..].iter().all(|c| c.prompt.contains("<engine_check>")));
     }
+    let (ev, _) = vdash::events::follow(&ctx.campaign.events_file(), 0);
+    assert!(
+        ev.iter().any(|e| e.kind == "note"
+            && e.data["check"] == "ok"
+            && e.data["text"].as_str().unwrap_or("").contains("not asking the worker again")),
+        "expected suppressed-retry note event"
+    );
 }
 
 #[test]

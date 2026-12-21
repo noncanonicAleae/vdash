@@ -322,7 +322,12 @@ impl App {
                         }
                     }
                 }
-                match lean_check_note(t) {
+                let check_kind = match e.data.get("check").and_then(serde_json::Value::as_str) {
+                    Some("ok") => Some(Kind::Good),
+                    Some("fail") => Some(Kind::Bad),
+                    _ => lean_check_note(t),
+                };
+                match check_kind {
                     Some(kind) => Some(line(kind, "lean", t.to_string())),
                     None => Some(line(Kind::Muted, "", t.to_string())),
                 }

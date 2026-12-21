@@ -489,7 +489,13 @@ fn target_pair_destructuring_preserves_the_matcher_across_modules() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("matcher");
     paths::init_campaign(&dir, common::real_host_project(), None, &[]).unwrap();
+    let cfg_path = dir.join("campaign.toml");
+    // `init_campaign` omits `use_mathlib` (default on). Prepend the key: appended,
+    // it would land inside the trailing `[roles]` table.
+    let cfg_text = fs::read_to_string(&cfg_path).unwrap();
+    fs::write(&cfg_path, format!("use_mathlib = false\n{cfg_text}")).unwrap();
     let ctx = Ctx::for_test(&dir, tmp.path().join("state")).unwrap();
+    assert!(!ctx.cfg.use_mathlib);
     let statement = "import Lean\ntheorem Proven.pair (p : Nat × Nat) : let (a, b) := p; a = a := ";
     fs::write(ctx.challenge_file(), format!("{statement}sorry\n")).unwrap();
     fs::write(ctx.solution_file(), format!("{statement}by cases p; rfl\n")).unwrap();

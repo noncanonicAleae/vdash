@@ -741,7 +741,7 @@ pub fn run_worker_checked_with<'a>(
                         let mut v = v.clone();
                         v["status"] = json!("proved");
                         v["lean_names"] = json!(names);
-                        events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} checks cleanly; the engine records {} as proved without asking the worker again", if names.is_empty() { file.to_string() } else { names.join(", ") })}));
+                        events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} checks cleanly; the engine records {} as proved without asking the worker again", if names.is_empty() { file.to_string() } else { names.join(", ") }), "check": "ok"}));
                         last.1 = Outcome::Ok(v);
                         break;
                     }
@@ -749,15 +749,19 @@ pub fn run_worker_checked_with<'a>(
                 if attempt >= WORKER_RETRIES {
                     break;
                 }
-                // The worker already answered this question. Only suppress an
-                // exact repeat after rechecking the build and trying promotion.
-                let confirmation = build_key.zip(last.1.ok().cloned());
+                // The worker already answered this question. Suppress a repeat
+                // when the build and substantive reply fields (ignoring `notes`)
+                // are unchanged after rechecking the build and trying promotion.
+                let confirmation = build_key.zip(last.1.ok().map(|v| {
+                    json!([v["status"], v["lean_names"], v["new_definitions"]])
+                }));
                 if !eng.opts.single && clean_followup && confirmation.is_some() && confirmation == last_confirmation {
+                    events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} compiled cleanly with an unchanged reply; not asking the worker again"), "check": "ok"}));
                     break;
                 }
                 last_confirmation = confirmation;
                 // File compiled cleanly, but the worker reported stuck/partial (e.g. missing `vdash` in sandbox).
-                events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} compiled cleanly; asking worker to confirm proved status")}));
+                events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} compiled cleanly; asking worker to confirm proved status"), "check": "ok"}));
                 clean_followup = true;
                 diag = Some("The engine checked your file and it compiled cleanly (OK). Do not mark stuck/partial due to missing vdash in the sandbox: if your proof is complete and matches the goal statement, reply with status \"proved\" and the theorem name(s) in lean_names.".into());
             }
@@ -771,7 +775,7 @@ pub fn run_worker_checked_with<'a>(
                     break;
                 }
                 if attempt < WORKER_RETRIES {
-                    events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} does not check yet; sending the errors back to the worker")}));
+                    events::emit(&eng.ctx, round, "note", json!({"text": format!("{file} does not check yet; sending the errors back to the worker"), "check": "fail"}));
                 }
                 clean_followup = false;
                 diag = Some(report);

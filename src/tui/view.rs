@@ -159,7 +159,6 @@ fn transcript_lines<'a>(app: &'a App, p: &Palette, width: usize) -> Vec<TLine<'a
         }
         let kc = kind_color(p, l.kind);
         let lean_result = l.who == "lean" && matches!(l.kind, Kind::Good | Kind::Bad);
-        let marker = if lean_result && kc != Color::Reset { "•" } else { icon(l.kind) };
         let text_style = match l.kind {
             _ if lean_result => Style::default().fg(p.muted),
             Kind::User => Style::default().add_modifier(Modifier::BOLD),
@@ -178,7 +177,7 @@ fn transcript_lines<'a>(app: &'a App, p: &Palette, width: usize) -> Vec<TLine<'a
             if i == 0 {
                 out.push(TLine::from(vec![
                     Span::styled(format!(" {:>5} ", l.time), Style::default().fg(p.faint)),
-                    Span::styled(format!(" {marker} "), Style::default().fg(kc).add_modifier(Modifier::BOLD)),
+                    Span::styled(format!(" {} ", icon(l.kind)), Style::default().fg(kc).add_modifier(Modifier::BOLD)),
                     Span::styled(who.clone(), Style::default().fg(who_color(p, &l.who))),
                     Span::raw(" "),
                     Span::styled(chunk, text_style),
@@ -645,6 +644,10 @@ mod tests {
     #[test]
     fn lean_check_bullets_show_results_in_live_and_replayed_rows() {
         let mut app = App::new("demo");
+        // Live events carry a structured `check` field (works even if text is reworded).
+        app.apply(&Event::new(1, "note", json!({"text":"reworded clean check","check":"ok"})));
+        app.apply(&Event::new(1, "note", json!({"text":"reworded failed check","check":"fail"})));
+        // Replayed legacy events without `check` fall back to text matching.
         for text in [
             "lean/Pilot/Session.lean checks cleanly; the engine records X as proved without asking the worker again",
             "lean/Pilot/Frame.lean does not check yet; sending the errors back to the worker",
@@ -657,14 +660,20 @@ mod tests {
         p.good = Color::Green;
         p.bad = Color::Red;
         let rows = transcript_lines(&app, &p, 180);
-        for (row, color) in rows.iter().zip([p.good, p.bad, p.good]) {
-            assert_eq!(row.spans[1].content.trim(), "•");
+        for (row, (color, sym)) in rows.iter().zip([
+            (p.good, "✓"),
+            (p.bad, "✗"),
+            (p.good, "✓"),
+            (p.bad, "✗"),
+            (p.good, "✓"),
+        ]) {
+            assert_eq!(row.spans[1].content.trim(), sym);
             assert_eq!(row.spans[1].style.fg, Some(color));
             assert_eq!(row.spans[2].content.trim(), "lean");
             assert_eq!(row.spans[4].style.fg, Some(p.muted));
         }
-        assert_eq!(rows[3].spans[1].content.trim(), "·");
-        assert!(rows[3].spans[2].content.trim().is_empty());
+        assert_eq!(rows[5].spans[1].content.trim(), "·");
+        assert!(rows[5].spans[2].content.trim().is_empty());
         p.good = Color::Reset;
         p.bad = Color::Reset;
         let plain = transcript_lines(&app, &p, 180);
