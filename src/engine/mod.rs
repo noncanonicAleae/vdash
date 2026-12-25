@@ -386,11 +386,30 @@ fn initial_round_data(ctx: &Ctx, revise_plan: bool) -> Result<Value> {
     Ok(json!({"revise_plan": revise_plan}))
 }
 
+/// The per-run round limit and where it came from: `--rounds` wins over
+/// `[budget] max_rounds`; neither set means no limit.
+fn round_limit(opts: &Opts, cfg: &crate::config::Config) -> Option<(u32, &'static str)> {
+    match (opts.rounds, cfg.budget.max_rounds) {
+        (Some(n), _) => Some((n, "--rounds")),
+        (None, Some(n)) => Some((n, "[budget] max_rounds in campaign.toml")),
+        (None, None) => None,
+    }
+}
+
+fn budget_used_message(opts: &Opts, cfg: &crate::config::Config) -> String {
+    match round_limit(opts, cfg) {
+        Some((n, src)) => format!(
+            "round budget used: {n} rounds this run, the limit set by {src}; run `vdash prove` again to continue"
+        ),
+        None => "round budget used".to_string(),
+    }
+}
+
 fn all_accepted(s: &State) -> bool {
     !s.targets.is_empty() && s.targets.values().all(|t| t.accepted)
 }
 
-/// Run the engine until every target is accepted, the round budget is used, or a
+/// Run the engine until every target is accepted, the round budget (if any) is used, or a
 /// stop is requested. Returns the process exit code.
 pub fn run(ctx: Ctx, pool: &Pool, opts: Opts, stop: Arc<AtomicBool>) -> Result<u8> {
     let _lock = EngineLock::acquire(&ctx)?;
@@ -408,7 +427,7 @@ pub fn run(ctx: Ctx, pool: &Pool, opts: Opts, stop: Arc<AtomicBool>) -> Result<u
     let (code, reason) = match &res {
         Ok(0) => (0, "all targets accepted".to_string()),
         Ok(130) => (130, "stopped".to_string()),
-        Ok(c) => (*c, "round budget used".to_string()),
+        Ok(c) => (*c, budget_used_message(&eng.opts, &eng.ctx.cfg)),
         Err(e) => (e.code, e.message.clone()),
     };
     let round = eng.state().map(|s| s.round).unwrap_or(0);
@@ -419,7 +438,7 @@ pub fn run(ctx: Ctx, pool: &Pool, opts: Opts, stop: Arc<AtomicBool>) -> Result<u
 impl<'p> Engine<'p> {
     fn main_loop(&mut self) -> Result<u8> {
         let stages: &[&str] = if self.opts.single { &SINGLE_STAGES } else { &TEAM_STAGES };
-        let max_rounds = self.opts.rounds.unwrap_or(self.ctx.cfg.budget.max_rounds);
+        let max_rounds = round_limit(&self.opts, &self.ctx.cfg).map(|(n, _)| n);
         let mut rounds_run = 0u32;
         self.update(|s| {
             if s.phase == "approved" {
@@ -466,8 +485,8 @@ impl<'p> Engine<'p> {
                 self.update(|s| s.phase = "done".into())?;
                 return Ok(0);
             }
-            if rounds_run >= max_rounds {
-                self.note(round, format!("round budget used ({rounds_run} rounds)"));
+            if max_rounds.is_some_and(|m| rounds_run >= m) {
+                self.note(round, budget_used_message(&self.opts, &self.ctx.cfg));
                 return Ok(1);
             }
         }

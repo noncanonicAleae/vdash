@@ -96,6 +96,24 @@ fn sorry_worker_exhausts_rounds_and_second_engine_is_refused() {
 }
 
 #[test]
+fn config_round_budget_applies_without_flag_and_says_where_it_came_from() {
+    require_lean!();
+    let tmp = TempDir::new().unwrap();
+    let mut ctx = approved_isort(&tmp);
+    assert_eq!(ctx.cfg.budget.max_rounds, None, "default is no limit");
+    ctx.cfg.budget.max_rounds = Some(1);
+    let fb = Arc::new(FakeBackend::new(BackendKind::Claude));
+    fb.always(Role::Worker, worker_reply("all", &TARGETS)); // claims success, changes nothing
+    let pool = Pool::new(&ctx, vec![fb.clone()]);
+    let code = engine::run(ctx.clone(), &pool, Opts { rounds: None, single: true }, Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(code, 1);
+    assert_eq!(fb.count(Role::Worker), 1 + vdash::engine::team::WORKER_RETRIES);
+    let events = fs::read_to_string(ctx.campaign.events_file()).unwrap();
+    let stopped = events.lines().rev().find(|l| l.contains("\"engine_stopped\"")).unwrap();
+    assert!(stopped.contains("1 rounds this run") && stopped.contains("[budget] max_rounds in campaign.toml"), "{stopped}");
+}
+
+#[test]
 fn team_round_with_both_backends_reaches_done() {
     require_lean!();
     let tmp = TempDir::new().unwrap();

@@ -426,7 +426,8 @@ worker = ["claude", "gemini"]
 # max_tokens = 1_000_000
 reserve_tokens = 50_000
 count_cached_input = true
-max_rounds = 20
+# Optional max_rounds caps rounds per engine run (`--rounds` overrides); unset = no limit.
+# max_rounds = 20
 max_leads = 3
 max_parallel_lean = 4
 agent_timeout_s = 1800
@@ -1130,7 +1131,7 @@ agent and between stages), acts, and moves each to `inbox/done/`.
 
 - [x] **M2-12 `vdash prove --single`** (degenerate campaign: no team)
   - Takes the engine lock; emits `engine_started`/`engine_stopped`.
-  - Loop up to `max_rounds`, with a checkpoint before each step:
+  - Loop up to `--rounds` / `max_rounds` (no limit when neither is set), with a checkpoint before each step:
     1. `gate`; if all accepted → `phase: "done"`, exit 0.
     2. `snapshot`. Run **one** worker on `lean/Apc/Solution.lean` with the goal
        "prove every target below", listing the unaccepted targets with their exact
@@ -1986,3 +1987,10 @@ Gemini owns M8-03..M8-06.
   version from the host's `lean-toolchain` instead of hard-coding 4.33.0. F6's
   Environment API calls still hold (fingerprint and witness suites pass). Full suite
   201 passed on 4.36; the isort reference proof still checks unchanged.
+- 2026-12-25 (Claude): `[budget] max_rounds` is now optional and unset by default
+  (user's request): an engine run with neither `--rounds` nor `max_rounds` goes on
+  until every target is accepted or it is stopped. Before, a silent default of 20
+  rounds per run stopped quartic-query-separation at round 44. The stop note and
+  the `engine_stopped` reason now give the count and the source of the limit
+  (`--rounds` or `campaign.toml`). Test:
+  `config_round_budget_applies_without_flag_and_says_where_it_came_from`.

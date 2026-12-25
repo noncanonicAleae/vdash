@@ -452,7 +452,7 @@ spec_writer = "claude"
 reviewer = "gemini"
 worker = ["claude:sonnet", "gemini"]
 [budget]
-max_rounds = 20
+# max_rounds = 20            # per engine run; unset = no limit
 max_leads = 3
 max_parallel_lean = 4
 agent_timeout_s = 1800

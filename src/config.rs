@@ -170,7 +170,9 @@ pub struct Budget {
     pub max_tokens: Option<u64>,
     pub count_cached_input: bool,
     pub reserve_tokens: u64,
-    pub max_rounds: u32,
+    /// Most proving rounds one engine run may take; `None` (the default) runs
+    /// until every target is accepted or the engine is stopped.
+    pub max_rounds: Option<u32>,
     pub max_leads: usize,
     pub max_parallel_lean: usize,
     pub agent_timeout_s: u64,
@@ -188,7 +190,7 @@ impl Default for Budget {
             max_tokens: None,
             count_cached_input: true,
             reserve_tokens: 50_000,
-            max_rounds: 20,
+            max_rounds: None,
             max_leads: 3,
             max_parallel_lean: 4,
             agent_timeout_s: 1800,
@@ -562,7 +564,7 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
         max_tokens: raw.budget.max_tokens,
         count_cached_input: raw.budget.count_cached_input.unwrap_or(def_budget.count_cached_input),
         reserve_tokens: raw.budget.reserve_tokens.unwrap_or(def_budget.reserve_tokens),
-        max_rounds: raw.budget.max_rounds.unwrap_or(def_budget.max_rounds),
+        max_rounds: raw.budget.max_rounds.or(def_budget.max_rounds),
         max_leads: raw.budget.max_leads.unwrap_or(def_budget.max_leads),
         max_parallel_lean: raw
             .budget
@@ -588,7 +590,7 @@ pub fn load(campaign_dir: impl AsRef<Path>) -> Result<Config> {
     };
 
     if budget.max_tokens == Some(0) || budget.reserve_tokens == 0
-        || budget.max_rounds < 1
+        || budget.max_rounds == Some(0)
         || budget.max_leads < 1
         || budget.max_parallel_lean < 1
         || budget.agent_timeout_s < 1
@@ -851,7 +853,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(cfg.budget.max_rounds, 20);
+        assert_eq!(cfg.budget.max_rounds, None);
         assert_eq!(cfg.budget.max_leads, 3);
         assert_eq!(cfg.budget.max_parallel_lean, 4);
         assert_eq!(cfg.budget.agent_timeout_s, 1800);

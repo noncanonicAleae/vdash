@@ -333,7 +333,8 @@ You can run and control the proof engine either inside the TUI or headlessly fro
 # Start the proof engine in the background (logs to logs/engine.out and logs/events.jsonl):
 vdash -C <CAMPAIGN_DIR> prove --detach
 
-# Run for at most N rounds, or in single-worker mode (no Architect/Orchestrator/Team Leads):
+# By default the engine runs until every target is accepted or you stop it.
+# Cap one run at N rounds (or set [budget] max_rounds in campaign.toml), or use single-worker mode (no Architect/Orchestrator/Team Leads):
 vdash -C <CAMPAIGN_DIR> prove --rounds 3
 vdash -C <CAMPAIGN_DIR> prove --single
 
